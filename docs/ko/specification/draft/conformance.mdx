@@ -1,0 +1,189 @@
+---
+title: "Conformance"
+---
+
+conformance 보고서는 conformance suite가 구현에 대해 어떤 검사를 실행했고 결과가 어땠는지 기록합니다. 보고서는 검사가 다룬 범위만 보고합니다. 고객 인수(acceptance)나 품질 보증, 공개할 권리를 뜻하지 않습니다. 서버를 검사하는 방법은 [conformance suite 실행](/ko/develop/conformance)에 있습니다.
+
+## 계층
+
+서버는 네 계층에서 검사하며, 보고서는 검사마다 계층을 적습니다. 서버가 프로토콜을 따르면서도 문제의 수치를 잘못 계산할 수 있으므로 계층을 나누어 보고합니다.
+
+### 프로토콜
+
+`layer: "protocol"`. 테스트 자료는 모든 서버에 똑같이 쓰는 프로토콜 suite입니다. 다음을 검사합니다.
+
+- Core 스키마, 모든 작업과 binding, 오류, job, 버전, Extension
+- 결과의 내용과 capability만으로 판정할 수 있는 주장에 관한 규칙
+  - proof의 종류가 capability에 있는지, proof의 형태가 맞는지
+  - 충돌 집합(conflict set)의 구성원이 결과의 적용된 selection에 있는 hard instance인지([certificate](#certificate))
+  - 결과 자체의 combined objective 값이나 최적성 proof의 `objective`가 bound보다 좋지는 않은지([상태와 proof](/ko/specification/draft/server/solve#상태와-proof))
+
+### Problem Definition: 입력
+
+`layer: "problem_definition_input"`. 테스트 자료는 Problem Definition의 입력 case입니다. 다음을 검사합니다.
+
+- 유효한 입력은 받아들이고, 유효하지 않은 입력은 알맞은 issue와 함께 거부하는지
+- Problem Definition의 `requiredBy`와 `requiredWhenSoft`를 통해 [selection](/ko/specification/draft/basic/selection)이 요구하는 입력
+- 입력에 값이 없을 때의 명시된 의미
+- suite가 묻는 각 selection에 대해, 서버의 [입력 스키마](/ko/specification/draft/server/input-schema)가 Problem Definition이 그 selection에서 선택 사항으로 둔 필드를 요구하지 않는지
+
+### Problem Definition: 평가
+
+`layer: "problem_definition_evaluation"`. 테스트 자료는 Problem Definition의 평가 case, lock의 조합 case, 그리고 case의 입력에 대해 서버가 낸 답으로 실행한 [참조 Evaluator](/ko/learn/problem-definitions#참조-evaluator)입니다. 다음을 검사합니다.
+
+- 반환한 solution이 Problem Definition의 규칙과 선택한 hard constraint를 지키는지
+- combined objective 값, metric, 위반량, penalty, 위치가 일치 허용 오차 안에서 참조 Evaluator와 일치하는지
+- 각 metric과 constraint 평가의 단위가 Problem Definition이 선언한 단위인지([Metric과 constraint 평가](/ko/specification/draft/server/solve#metric과-constraint-평가))
+- evaluate가 solve와 일치하는지
+- solver가 보고한 최적값이 combined objective 값과 같은지
+- `optimal`이나 `infeasible` 상태, bound, certificate 등 결과의 주장이 Problem Definition에 있는 계획과 모순되지 않는지([알려진 계획으로 주장 확인하기](#알려진-계획으로-주장-확인하기), [certificate](#certificate))
+
+### Capability
+
+`layer: "capability"`. 테스트 자료는 서버의 [capability](/ko/specification/draft/server/capability)에서 생성합니다. 다음을 검사합니다.
+
+- 선언한 기능은 동작하고, 선언하지 않은 기능은 거부하는지
+- `budget`을 벗어난 시간 제한을 거부하는지
+- binding에 선언한 `sizeLimits` 안의 요청은 받아들이고 더 큰 요청은 `LIMIT_EXCEEDED`로 거부하는지, 모든 응답이 선언한 응답 크기 한도를 넘지 않는지
+- 서버가 제공하는 스키마가 Problem Definition의 스키마와 같고, digest가 Problem Definition의 digest이며, 제공하는 lock이 Problem Definition의 lock이고 그 RFC 8785 형식의 SHA-256이 digest와 같은지
+- `problemDefinitions`에 있는 각 버전을 요청하면 그 버전을 설명하는지, 제공하는 버전보다 뒤의 패치를 요청하면 제공하는 버전으로 답하는지, 제공하지 않는 버전에는 `VERSION_MISMATCH`를 내는지
+- 서버가 읽지 않는 [벤더 데이터](/ko/specification/draft/problem-definitions#벤더-데이터)가 아무것도 바꾸지 않는지. 어떤 서버도 선언하지 않은 키의 벤더 데이터를 입력의 모든 객체에 더해도 모든 요청의 답이 같아야 합니다. 서버가 선언한 각 키를, 스키마가 받아들이는 값과 거부하는 값으로 각각, 그 키의 `readBy` 항목을 하나도 선택하지 않은 요청에 더해도 답이 같아야 합니다. 키의 스키마는 `readBy` 항목 중 하나를 선택했을 때만 적용되기 때문입니다. 프로토콜 버전 `2026-12-11` 전에 공개된 Problem Definition에는 벤더 데이터 자리가 없으므로 이 검사를 적용하지 않습니다.
+
+### 검사 판정 방법
+
+[Problem Definition](/ko/specification/draft/problem-definitions) 계층에서는 [Problem Definition 검사](/ko/specification/draft/problem-definitions#problem-definition-검사)가 Evaluator의 응답을 비교하는 것과 같은 방법으로, 서버의 응답을 case의 기대 응답과 비교합니다. `combinedObjective`를 포함해 기대 응답의 모든 필드를 비교합니다. 수치는 일치 허용 오차 안에서, issue는 순서와 관계없이 code, path, rule로, 위치는 순서와 관계없이 비교합니다. message의 문구는 자유롭게 쓸 수 있습니다.
+
+issue의 path는 JSON Pointer이며, 문자열로 정확히 비교합니다. 예외는 JSON Schema 검증기가 보고하는 오류 하나뿐입니다. 입력의 `INVALID_DATA`, objective나 constraint의 `parameters` 안에 있는 `UNSUPPORTED_SELECTION`, 그리고 `rank`가 있는 hard instance처럼 Core 스키마를 어긴 메시지에 대한 `INVALID_REQUEST` 실패의 issue가 여기에 해당합니다. 검증기마다 이런 오류의 위치를 객체로 보고하기도 하고 객체 안의 멤버로 보고하기도 합니다. 그래서 이때는 `/input/visits/1`과 `/input/visits/1/demand`, `/constraints/0`과 `/constraints/0/rank`처럼 한 path가 다른 path를 포함해도 일치하는 것으로 봅니다.
+
+실패의 `issues`는 비어 있을 수 있습니다. 항목이 있으면 이 규칙으로 비교하며, 메시지가 Core 스키마를 어긴 위치의 issue는 code가 `INVALID_DATA`이고 path는 메시지 기준의 JSON Pointer입니다. 그 밖의 path는 모두 형태가 하나뿐이며 정확히 일치해야 합니다. 알 수 없는 objective나 constraint는 `/objectives/{i}/id`나 `/constraints/{i}/id`의 `UNSUPPORTED_SELECTION`이고, `/constraints/5`는 `/constraints/5/id`와 일치하지 않습니다.
+
+case는 적용된 selection과 의미가 같은 요청 selection으로 보냅니다. 다음 세 가지 상황에서는 case를 그 서버에 적용하지 않고, 이유와 함께 `NOT_APPLICABLE`로 보고합니다.
+
+- **서버가 제공하지 않는 형식.** case의 selection을 결합하는 형식이 capability의 `combinedObjectiveForms`에 없습니다. `rank`가 있는 selection의 형식은 `lexicographic`, 없는 selection의 형식은 `weighted_sum`입니다. 서버는 이런 selection을 통째로 거부하므로([Selection](/ko/specification/draft/basic/selection#선택한-objective와-constraint)), case의 issue가 무엇이든 그 issue를 낼 수 없습니다.
+- **서버가 제공하지 않는 objective나 constraint.** Problem Definition에는 있지만 capability가 선언하지 않은 objective나 constraint를 case가 선택했거나, 선언이 지원하지 않는 hardness로 constraint를 선택했습니다. 이 역시 case가 무엇을 기대하든 적용하지 않습니다.
+- **서버가 더 좁게 받아들이는 selection이나 입력.** capability가 매개변수 값 같은 selection의 나머지 부분을 받아들이지 않거나, 그 selection에 대한 서버의 입력 스키마가 case의 입력을 거부합니다. 서버는 Problem Definition보다 적은 값을 받아들일 수 있기 때문입니다([기본값](/ko/specification/draft/basic/selection#기본값)). 다만 다음 두 종류의 case는 이때도 적용합니다.
+  - selection의 issue, 즉 `UNSUPPORTED_SELECTION`과 중복된 objective나 instance ID의 `DUPLICATE_ID`만 기대하는 case, 또는 Problem Definition의 매개변수 스키마를 어기는 case. 모든 서버가 똑같이 거부하는 것을 테스트하기 때문입니다.
+  - `MISSING_REQUIRED_DATA`만 기대하는 case는, 빠졌다고 기대하는 필드 때문에 적용 대상에서 제외되지는 않습니다. [Evaluator](/ko/specification/draft/problem-definitions#패키지)와 마찬가지로 서버는 자신의 입력 스키마가 입력을 거부하더라도 selection이 요구하는 필드에 이 코드를 보고하기 때문입니다.
+
+서버의 입력 스키마가 입력을 거부하는데도 적용하는 case에서는, 서버의 스키마가 Problem Definition의 스키마보다 좁게 받아들이는 곳에 서버가 `INVALID_DATA`도 보고합니다. Problem Definition의 입력 스키마가 case의 입력을 받아들이는 위치의 `INVALID_DATA`는 비교하지 않으며, 그 밖의 issue는 모두 비교합니다. 여기에는 Problem Definition의 입력 스키마만 있으면 됩니다. 따라서 서버가 case의 selection을 거부하고 그 입력 스키마를 제공하지 않을 때도 똑같이 적용됩니다.
+
+모든 검사가 `PASS`나 `NOT_APPLICABLE`이면 구현이 suite를 통과한 것입니다. `NOT_TESTED` 검사는 결코 통과가 아닙니다. 적용되는 case가 하나도 없는 Problem Definition 계층은 `NOT_TESTED`입니다. 보고서는 적용되지 않는 모든 case를 이유와 함께 나열하므로, Problem Definition이 얼마나 테스트되었는지 알 수 있습니다.
+
+`jobSupport`가 `forbidden`인 서버의 Solve Job처럼, capability가 없다고 선언한 기능에 대한 검사는 이유와 함께 `NOT_APPLICABLE`입니다. suite는 서버가 나열한 Extension 가운데 자신이 아는 것도 그 Extension의 conformance 절에 따라 검사하고, 결과를 capability 계층에 보고합니다.
+
+Problem Definition 계층의 검사와, 서버가 제공하는 Problem Definition에 관한 capability 검사는 `problemDefinition`에 버전을 적습니다. 다른 검사의 `problemDefinition`은 null입니다.
+
+### Base와 part별 판정
+
+[lock](/ko/specification/draft/problem-definitions#base-part-lock)으로 만든 Problem Definition에서는 각 case의 `package`가 case가 속한 base나 part를 가리키며, 조합 case이면 lock을 가리킵니다. Problem Definition 계층의 검사도 이를 `package` `{kind, id, version}`으로 적습니다. 그래서 보고서를 part별로 읽을 수 있습니다. 서버가 base와 `min_rest`를 제외한 모든 part를 통과했다면, `min_rest`를 선택하지 않는 클라이언트는 이 실패가 자신과 관계없다는 것을 알 수 있습니다. part의 case는 그 part만 선택하므로, part를 고정하는 모든 Problem Definition에서 요청이 같습니다. 서로 다른 Problem Definition을 푸는 두 서버라도 `min_rest` 0.1.0을 고정한다면 같은 요청으로 비교합니다.
+
+각 이름은 그 base나 part가 정의하는 것으로 판정합니다. [Problem Definition 검사](/ko/specification/draft/problem-definitions#problem-definition-검사)가 base나 part의 자체 case를 판정하는 방법과 같습니다([base나 part의 case](/ko/specification/draft/problem-definitions#base나-part의-case)). 각 metric, objective, constraint를 정의하는 base나 part는 `definition.json`의 `definedBy`에 있습니다([assembly](/ko/specification/draft/problem-definitions#assembly)).
+
+- **part의 이름으로** 판정하는 것은 그 part의 case에서 part가 정의하는 필드입니다. 응답의 유효성과 issue, constraint part이면 각 instance의 평가, 그리고 `definedBy`가 그 part인 metric입니다.
+- **base의 이름으로** 판정하는 것은 base의 case와, 모든 case에서 `definedBy`가 base인 metric입니다. objective part가 최적화하는 metric도 포함합니다. `minimize_total_distance`의 case에서 `total_distance`의 값은 이를 정의하는 `routing.vehicles`의 base 이름으로 판정합니다.
+- **lock의 이름으로** 판정하는 것은 조합 case의 응답 전체와, 그 밖의 case에서 응답의 나머지 부분입니다. 나머지 부분은 case가 선택하지 않은 part의 metric과 combined objective 값입니다.
+
+**Case의 입력에 대한 solve**도 같은 방법으로 판정합니다. 서버가 자신의 계획에 대해 보고한 수치, 즉 각 metric과 각 instance의 평가는 참조 Evaluator의 값과 필드별로 비교하고, 각각 위에서 정한 이름으로 판정합니다. 계획이 규칙과 선택한 hard instance를 지키는지, 결과의 상태, 충돌 집합은 case의 입력과 selection에 관한 것이므로 case 자체의 이름인 `package`로 판정합니다. `optimal` 결과의 최적값, `objectiveBound`, proof의 `objective`와 `bound`처럼 combined objective에 관한 주장은 combined objective 값과 마찬가지로 lock의 이름으로 판정합니다.
+
+패키지에 복사된 각 case는 combined objective 값을 포함해 조립한 Evaluator의 응답 전체를 기대합니다. 따라서 모든 필드를 비교하되, 각 필드는 한 이름으로만 판정합니다. combined objective 값이 틀린 서버는 lock에서 실패하지만, `min_rest`를 바르게 측정했다면 `min_rest`는 통과합니다. lock의 조합 case는 여러 part를 한꺼번에 선택해 part들이 어떻게 결합되는지 확인합니다. 여러 항의 가중합, soft와 hard instance를 함께 쓴 selection, 전체 selection의 검사, `rank`가 있는 selection이 여기에 속합니다. combined objective 값은 서버가 낸 답에 대해서도, 서버가 제공하는 Problem Definition의 참조 Evaluator로 확인합니다. 같은 참조 Evaluator로 운영 중에 실제 결과를 검사하는 것도 유용하지만, conformance는 아닙니다.
+
+### 알려진 계획으로 주장 확인하기
+
+어떤 case의 입력이 solve의 입력과 같고, case의 계획이 결과의 적용된 selection에서 모든 규칙과 모든 hard instance를 지키면, 그 계획은 solve에 대해 알려진 실행 가능한 계획입니다. instance를 지키는지는 참조 Evaluator가 그 selection으로 측정한 값이 각각의 `satisfiedWithin` 안에 있는지로 판단합니다. suite는 case의 입력으로 실행한 모든 solve의 결과를, 이렇게 측정한 알려진 실행 가능한 계획 전부와 비교합니다. 다음에 해당하는 계획이 하나라도 있으면 solve의 검사는 `FAIL`입니다.
+
+- 결과가 `infeasible`인데 그런 계획이 존재합니다.
+- 계획이 결과의 `objectiveBound`나 최적성 proof의 `bound`보다 combined objective의 일치 허용 오차를 넘게 좋습니다.
+- 계획이 `optimal` 결과의 `combinedObjective`보다 proof의 gap 허용 오차와 일치 허용 오차 중 더 넓은 쪽을 넘게 좋습니다([상태와 proof](/ko/specification/draft/server/solve#상태와-proof)).
+
+`lexicographic`에서 목록의 i번째 항목은 사용한 서로 다른 `rank`를 오름차순으로 놓았을 때 i번째 `rank`입니다([순위가 있는 objective](/ko/specification/draft/server/solve#순위가-있는-objective)). 두 목록의 차이가 위의 허용 오차를 처음으로 넘는 항목에서 계획의 항목이 더 낮으면, 계획이 그 목록보다 좋은 것입니다. bound의 i번째 항목보다 좋다고 하려면, 앞선 모든 항목이 일치 허용 오차 안에서 결과의 목록과 같고 계획의 i번째 항목이 bound의 i번째 항목보다 그 허용 오차를 넘게 낮아야 합니다.
+
+**계획이 없는 답.** 서버가 case의 입력에 proof와 함께 `infeasible`로 답하고 계획을 반환하지 않으면, 측정할 서버의 계획이 없습니다. 알려진 실행 가능한 계획이 있거나 [certificate](#certificate)가 반박되어 답과 모순되면 solve의 검사는 `FAIL`입니다. `PASS`는 답을 확인해 주는 것이 있을 때만 가능합니다. 입력과 적용된 selection이 같은 Problem Definition의 case가 가능한 계획이 없다고 명시하거나, suite가 proof 전체를 검사해 proof가 성립한다고 확인한 경우입니다. 그 밖에는 답을 확인해 준 것이 없으므로 이유와 함께 `NOT_TESTED`이며, 다른 검사와 마찬가지로 `NOT_TESTED`는 결코 통과가 아닙니다. 계획이 없는 `unknown` 답은 아무것도 주장하지 않으므로 검사는 `NOT_TESTED`입니다.
+
+**가능한 계획이 없는 case.** case는 그 입력과 selection으로는 가능한 계획이 없다고 `expected.infeasible`에 명시할 수 있습니다. 이때 Problem Definition 검사가 모든 solution을 시도해 확인한 충돌 집합이나, 충돌 집합을 제시하지 않는 이유를 함께 적습니다([가능한 계획이 없는 case](/ko/specification/draft/problem-definitions#가능한-계획이-없는-case)). suite는 그 입력과 selection으로 solve를 실행하고 `infeasible`을 기대합니다. `infeasible`로 답한 서버는 자신의 계획을 함께 냈는지와 관계없이 `PASS`이며, proof는 다른 proof와 똑같이 검사합니다. 서버가 반환한 계획이 참조 Evaluator의 측정으로 규칙과 적용된 selection의 모든 hard instance를 지킨다면, 그 서버는 case를 반박한 것입니다. 이 계획은 다른 계획과 똑같이 판정하고, 계획의 수치가 일치하면 서버는 통과합니다. 검사의 이유에는 case의 진술이 반박되었다고 적습니다. 이는 서버의 실패가 아니라 작성자가 고쳐야 할 Problem Definition의 결함입니다.
+
+### Certificate
+
+certificate는 거기에 적힌 검사기가 아니라, 그 [종류](/ko/specification/draft/server/solve#상태와-proof)가 성립해야 한다고 정한 내용으로 검사합니다. 프로토콜 계층에서 suite는 모든 결과의 proof를 capability와 대조합니다. capability의 [`certificateKinds`](/ko/specification/draft/server/capability#certificate-종류)에 없는 종류의 certificate는 내용과 관계없이 `FAIL`이며, 선언하지 않은 기능을 쓴 것과 같습니다. `solver_reported`는 certificate가 아니며 항상 허용됩니다.
+
+`conflict_set`이 있는 `infeasible` 결과는 결과만으로 판정할 수 있으므로, suite가 프로토콜 계층에서 다음을 검사합니다.
+
+- certificate의 형태가 그 종류에 맞습니다. instance ID 목록인 `data.instances`와 `data.minimal`이 있고, `checker`에 `id`, `version`, `digest`가 있습니다.
+- 모든 구성원은 결과의 `appliedSelection`에 있는 instance ID이며, 그 instance는 거기에서 hard입니다. soft인 구성원이나 적용된 selection에 없는 ID가 있으면 certificate는 유효하지 않고 검사는 `FAIL`입니다.
+
+Problem Definition 평가 계층에서는 Problem Definition의 case가 필요한 검사를 합니다. certificate를 반박하는 case의 계획이 없는지 확인하는 검사입니다. 같은 Problem Definition에서 입력이 같은 case의 solution이 모든 규칙을 지키고 모든 구성원을 적용된 매개변수와 각각의 `satisfiedWithin` 안에서 만족한다면, 그 구성원들을 함께 만족하는 solution이 있다는 뜻이므로 검사는 `FAIL`입니다. 충돌 집합이 최소가 아니라는 것은 어떤 계획으로도 보일 수 없으며, `minimal`은 proof 전체를 검사할 때만 테스트합니다.
+
+proof 전체의 검사는 완전 탐색이 필요할 수 있으므로 선택 사항입니다. 이 검사를 실행하는 suite는 종류의 규칙을 따릅니다. 여기서는 규칙과 구성원을 모두 만족하는 solution이 없고, `minimal`이면 어느 구성원 하나를 빼도 solution이 있다는 것을 확인합니다. 완전한(complete) 방법이라면 무엇이든 쓸 수 있고, 결과는 별도의 검사로 보고합니다.
+
+벤더가 정한 종류의 certificate는 이를 담는 Extension의 규칙으로 검사합니다([상태와 proof](/ko/specification/draft/server/solve#상태와-proof)). 그 Extension을 아는 suite는 Extension의 conformance 절을 따릅니다. capability에 벤더의 종류가 있는데 선언한 Extension 중 어느 것도 그 종류를 담지 않으면 `FAIL`입니다. suite는 capability가 선언한 Extension을 모두 알 때만 이를 판단할 수 있으며, 그렇지 않으면 이 검사를 `NOT_TESTED`로 보고합니다. 종류를 담는 Extension을 모르는 suite는 그 종류의 proof가 Core에서 정한 형태인지만 검사하고, 종류의 규칙은 `NOT_TESTED`로 보고합니다.
+
+{/* Examples: generated by scripts/render_examples.py from schema/draft/examples. Edit those, not this section. */}
+
+### 예시
+
+이 보고서는 [클라이언트가 OCP 서버를 사용하는 방법](/ko/learn/client-exchange)의 교환을 검사한 결과입니다.
+
+**보고서.** suite가 구현을 검사한 보고서입니다.
+
+```json Conformance
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Conformance",
+  "implementation": {"name": "routing.reference", "version": "0.1.0"},
+  "artifact": {
+    "sha256": "047b0fb00faed5464603c353edf9b1cec0af297e0542b479da5ad7d8908ce4ba"
+  },
+  "suite": {"id": "ocp.transcript", "version": "0.1.0"},
+  "problemDefinitions": [
+    {"id": "routing.vehicles", "version": "0.3.0"}
+  ],
+  "checks": [
+    {
+      "id": "deliveries-001",
+      "layer": "problem_definition_evaluation",
+      "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+      "status": "PASS",
+      "reason": "Transcript semantics independently checked; execution not attested"
+    },
+    {
+      "id": "execution-attestation",
+      "layer": "protocol",
+      "problemDefinition": null,
+      "status": "NOT_TESTED",
+      "reason": "Offline transcript cannot prove this artifact produced the response"
+    },
+    {
+      "id": "other-problems-bindings-solvers",
+      "layer": "protocol",
+      "problemDefinition": null,
+      "status": "NOT_TESTED",
+      "reason": "Only explicitly listed problem transcripts were checked"
+    }
+  ]
+}
+```
+
+{/* End of generated examples. */}
+
+## Problem Definition 밖의 것
+
+서버는 자체 objective, constraint, metric을 제공할 수 있습니다. 그렇다고 conformance가 깨지지는 않지만, 통과는 Problem Definition이 정의하는 것만 다룹니다. 그래서 보고서는 검사한 Problem Definition마다 그 밖에 있는 것을 `outsideDefinition`에 나열합니다. `declaredByServer`에는 [capability](/ko/specification/draft/server/capability#problem-definition이-정의하지-않는-objective와-constraint)가 선언한 대로 벤더 접두사가 붙은 ID와 정의를 갖춘 서버 자체의 objective, constraint, metric과, 서버가 읽는 [벤더 데이터](/ko/specification/draft/server/capability#벤더-데이터) 키를 적습니다. 서버가 선언한 것일 뿐 Problem Definition과 대조해 검사하지 않으며, 어떤 검사의 결과도 바꾸지 않습니다. 예시는 [conformance suite 실행](/ko/develop/conformance#problem-definition-밖의-것)에 있습니다.
+
+## 데이터 타입
+
+### Conformance
+
+{/* fields: Conformance */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"Conformance"` | yes |  |
+| `implementation` | [`Implementation`](/specification/draft/schema#implementation) | yes | The implementation that was checked. |
+| `artifact` | [`Digest`](/specification/draft/schema#digest) | no | The SHA-256 of the exact artifact that was checked, when the suite was given it; a check of a running server, by its address, has none. |
+| `suite` | [`Reference`](/specification/draft/schema#reference) | yes | The conformance suite and its version. |
+| `problemDefinitions` | array of [`Reference`](/specification/draft/schema#reference) | yes | The Problem Definition versions checked. At least 1 item. |
+| `checks` | array of [`ConformanceCheck`](/specification/draft/schema#conformancecheck) | yes | Each check that ran, with its layer and outcome. At least 1 item. |
+| `outsideDefinition` | array of [`OutsideDefinition`](/specification/draft/schema#outsidedefinition) | no | For each Problem Definition checked, what the server offers beyond it: its own objectives, constraints and metrics. It does not change any check's outcome. |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+{/* end fields */}
+
+검사의 `status`는 `PASS`, `FAIL`, `NOT_TESTED`, `NOT_APPLICABLE` 중 하나이며, 모든 검사에는 이유가 있습니다.

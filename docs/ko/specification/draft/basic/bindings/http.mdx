@@ -1,0 +1,59 @@
+---
+title: "HTTP"
+---
+
+HTTP binding은 OCP 메시지를 HTTP 위의 JSON으로 전달합니다. 이 binding은 선택 사항이며, Core는 이 binding을 요구하지 않습니다. [solve job](/ko/specification/draft/server/jobs)은 별도 경로를 쓰는 일반 호출입니다.
+
+## 경로
+
+| HTTP | 입력 | 출력 |
+| --- | --- | --- |
+| `GET /v1/capability` | 없음. `GetCapabilityRequest`를 나타냅니다. 쿼리 매개변수 `problemDefinition`과 `version`으로 서버가 제공하는 버전 하나를 지정합니다 | `GetCapabilityResult`/`Failure` |
+| `POST /v1/input-schema` | `GetInputSchemaRequest` | `GetInputSchemaResult`/`Failure` |
+| `POST /v1/validate` | `ValidateRequest` | `ValidateResult`/`Failure` |
+| `POST /v1/solve` | `SolveRequest` | `SolveResult`/`Failure` |
+| `POST /v1/solve-jobs` | `SolveRequest` | `SolveJob`(HTTP 202)/`SolveResult`(요청에 issue가 있을 때)/`Failure` |
+| `GET /v1/solve-jobs/{jobId}` | 없음. `GetJobRequest`를 나타냅니다 | `SolveJob`/`Failure` |
+| `POST /v1/solve-jobs/{jobId}/cancel` | 없음. `CancelJobRequest`를 나타냅니다 | `SolveJob`/`Failure` |
+| `POST /v1/evaluate` | `EvaluateRequest` | `EvaluateResult`/`Failure` |
+
+본문이 없는 세 호출은 [Extension](/ko/specification/draft/basic/extensions#extension-객체)을 담지 않습니다.
+
+## 메시지와 상태 코드
+
+본문은 반드시 UTF-8 JSON이어야 합니다(MUST). 서버는 중복된 키, 유한하지 않은 수, 안전한 범위를 벗어난 정수, 지원하지 않는 의미를 반드시 거부해야 합니다(MUST). 전송이 성공했다고 계산이 성공한 것은 아닙니다. 따라서 클라이언트는 반드시 `kind`와 `status`를 확인해야 합니다(MUST). 서버는 모든 `Failure`를 반드시 본문에 담고, 아래 표의 2xx가 아닌 HTTP 상태와 함께 반환해야 합니다(MUST). 결과는 HTTP 200으로 반환됩니다(새 job은 202). 문제나 selection의 잘못을 `issues`로 알리는 결과도 마찬가지입니다. 따라서 2xx 상태는 호출에 응답했다는 뜻이며, 나머지는 클라이언트가 `kind`와 `issues`를 보고 판단합니다.
+
+| 오류 코드 | HTTP 상태 |
+| --- | --- |
+| `INVALID_REQUEST` | 400 Bad Request |
+| `UNAUTHENTICATED` | 401 Unauthorized |
+| `FORBIDDEN` | 403 Forbidden. 허용되지 않은 origin에도 씁니다 |
+| `NOT_FOUND` | 404 Not Found |
+| `VERSION_MISMATCH`, `UNSUPPORTED_EXTENSION`, `SOLVE_ID_CONFLICT`, 그리고 Extension이 따로 정하지 않은 Extension 자체 코드 | 422 Unprocessable Content |
+| `LIMIT_EXCEEDED` | 한도에 따라 413, 429, 500(아래 참고) |
+| `EXECUTION_ERROR` | 500 Internal Server Error |
+| `DEADLINE_EXCEEDED` | 504 Gateway Timeout |
+
+`LIMIT_EXCEEDED`의 HTTP 상태는 어느 한도를 넘었는지에 따라 정해집니다.
+
+- 요청이 서버의 `maxRequestBytes`를 넘으면 413 Content Too Large입니다.
+- 호출 수나 job 수에 대한 한도를 넘으면 429 Too Many Requests([RFC 6585](https://www.rfc-editor.org/rfc/rfc6585))입니다.
+- 응답이 `maxResponseBytes`를 넘으면 500 Internal Server Error입니다. 이 한도는 요청이 아니라 서버의 한도이기 때문입니다.
+
+각 코드의 의미는 [오류 코드](/ko/specification/draft/basic#오류-코드)를 참고하십시오.
+
+## job
+
+서버는 새 job을 HTTP 202 Accepted([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#name-202-accepted))로 반환합니다. [같은 job 요청을 다시 보낸 경우](/ko/specification/draft/server/jobs#반복된-job-요청)에는 기존 job을 HTTP 202로 반환합니다. 서버에 없는 job ID나 서버가 제공하지 않는 경로를 호출하면, 코드가 `NOT_FOUND`인 `Failure`와 함께 HTTP 404를 반환합니다. `SOLVE_ID_CONFLICT`는 HTTP 422를 씁니다. [Idempotency-Key 헤더 draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)도 재사용된 키에 같은 상태를 씁니다. 서버는 아직 끝나지 않은 job과 함께 `Retry-After`를 보내, 언제 다시 확인하면 좋을지 알릴 수 있습니다(MAY). `jobSupport`가 `forbidden`인 서버는 job 경로를 제공하지 않습니다. `jobSupport`가 `required`인 서버는 `POST /v1/solve`를 제공하지 않습니다.
+
+## 크기 제한
+
+서버가 받는 요청 본문과 보내는 응답 본문의 최대 크기는 capability의 [`sizeLimits.http`](/ko/specification/draft/server/capability#크기-제한)에 있으며, 각각 128KiB와 1MiB 이상입니다. 요청 본문이 `maxRequestBytes`를 넘으면 HTTP 413과 함께 `LIMIT_EXCEEDED`를 받습니다. 서버가 본문을 읽지 않으므로 `solveId`는 null입니다([실패](/ko/specification/draft/basic#실패) 참고). issue에는 넘은 한도가 적혀 있습니다. 응답이 `maxResponseBytes`를 넘게 되면 HTTP 500과 함께 `LIMIT_EXCEEDED`를 받습니다. 이는 요청 크기가 아니라 서버의 한도이기 때문입니다. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#name-413-content-too-large)에 따르면 서버는 413을 보낸 뒤 연결을 끊을 수 있습니다. 따라서 클라이언트가 서버가 선언한 한도보다 큰 본문을 보내다가 연결이 끊기면, 이를 그 한도를 넘은 것으로 보고합니다. 서버가 받는 크기보다 큰 본문을 참조로 전달하는 방법은 Extension이 정할 수 있습니다.
+
+## 응답을 받지 못한 경우
+
+바로 응답하는 solve의 응답을 받지 못하면, 클라이언트는 solve가 실행되었는지 알 수 없습니다. 따라서 클라이언트는 이 요청을 자동으로 다시 보내서는 안 됩니다(MUST NOT). job 요청은 같은 solve ID로 다시 보낼 수 있으며, 그러면 같은 job을 돌려받습니다.
+
+## 참고 자료
+
+[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585), [Idempotency-Key 헤더 draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/).

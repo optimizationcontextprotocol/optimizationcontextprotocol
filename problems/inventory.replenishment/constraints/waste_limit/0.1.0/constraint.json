@@ -1,0 +1,60 @@
+{
+  "kind": "ConstraintPackage",
+  "id": "waste_limit",
+  "version": "0.1.0",
+  "base": {
+    "id": "inventory.replenishment",
+    "version": "^0.3.0"
+  },
+  "unit": "1",
+  "description": "Each product has at most `maximum` units expire within the horizon. Only products with a shelf life can break it. The violation is the sum over products of expired units above the maximum.",
+  "parametersSchema": {
+    "type": "object",
+    "properties": {
+      "maximum": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1000000000.0,
+        "default": 0
+      }
+    },
+    "additionalProperties": false
+  },
+  "parameterFields": [
+    {
+      "name": "maximum",
+      "unit": "1",
+      "whenAbsent": null,
+      "description": "The most units of one product that may expire over the horizon."
+    }
+  ],
+  "location": "A product with more expired units than the maximum.",
+  "penalty": null,
+  "satisfiedWithin": 1e-09,
+  "input": {
+    "fields": [],
+    "vendorData": [],
+    "requires": [],
+    "requiresWhenSoft": []
+  },
+  "inputFields": [],
+  "issueCodes": [],
+  "metrics": [],
+  "module": {
+    "path": "measure.py",
+    "digest": {
+      "sha256": "d078c00a91bc02a8acabe524ff3270e429dadfb042c5aa559061f59c63e10a49"
+    },
+    "runtime": "python3-stdlib"
+  },
+  "cases": [
+    {
+      "path": "cases/waste-over-limit.json",
+      "digest": {
+        "sha256": "5c0632bf96c952ec8b0168c7834443bcd3b09e564382bcd109abb8fc9e2243b0"
+      },
+      "layer": "problem_definition_evaluation"
+    }
+  ],
+  "extensions": {}
+}

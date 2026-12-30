@@ -1,0 +1,42 @@
+---
+title: "Extensions"
+---
+
+Extensions add data or operations that Core does not define. They let new features be built, tried and changed without changing Core, and the useful ones can later move into Core. Conformance to Core never requires an extension. The process follows MCP's [extensions](https://modelcontextprotocol.io/extensions/overview).
+
+How extensions appear in messages and bindings is part of the specification: see [Extensions](/specification/draft/basic/extensions) in the base protocol. This page covers how extensions are written, how they mature and how one moves into Core.
+
+## Published extensions
+
+None yet. No extension is published with the release `2026-12-31`, and Core depends on none. When one is published, it will be listed here with its ID and stage.
+
+## Write an extension
+
+Anyone can write an extension, without approval, under their own [vendor prefix](/specification/draft/basic/extensions#identifier). Its documentation says:
+
+1. its ID and version, and its stage (below);
+2. what a server puts under that ID in its capability's `extensions`, and what a client puts in a request's;
+3. what changes when it is used: the fields, operations or tools it adds, and any Core field it changes;
+4. which failures it can cause, and any error codes it adds.
+
+The rules for each of these are in [Extensions](/specification/draft/basic/extensions) in the base protocol. A client that does not know the extension must still be able to use the server through Core.
+
+## Stages
+
+Every extension is at one of three stages, and its documentation MUST state which. It SHOULD also state where it is headed: to stay an extension, to move into Core, or not yet decided.
+
+| Stage | What may change | How it gets there |
+| --- | --- | --- |
+| **Experimental** | Anything, at any time, in a new version | Anyone can start one. Nothing is approved. |
+| **Beta** | Preferably only additions, such as new optional fields. A change that breaks implementations gets a new version and is recorded in the extension's changelog. | At least one implementation in use, and the specification's maintainers approve it |
+| **Stable** | Nothing in a published version; changes come only as a new version | Two implementations that work together, one client and one server, and a [conformance](/specification/draft/conformance) test for it; the maintainers approve it |
+
+An extension that is no longer developed is archived. Its documentation stays available, and its ID is not reused.
+
+## Where extensions live
+
+An extension published by the OCP project will have a repository in the OCP GitHub organization, named `ext-{name}`. One repository can hold several related extensions. Inside it, the folder that holds an extension's documentation shows its stage: `specification/experimental/`, `specification/beta/` or `specification/stable/`. Anyone else's extension lives wherever its author publishes it.
+
+## Promotion to Core
+
+An extension can be promoted into Core in a later protocol version. It needs what stable needs, and the maintainers approve it for that protocol version. Its identifier does not change, and messages with an earlier protocol version keep using the extension ([Promotion to Core](/specification/draft/basic/extensions#promotion-to-core)).

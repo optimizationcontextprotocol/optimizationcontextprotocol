@@ -1,0 +1,11 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "GetCapabilityRequest",
+  "extensions": {
+    "tracing": {
+      "version": "1.0.0",
+      "required": false,
+      "value": {}
+    }
+  }
+}

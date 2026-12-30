@@ -1,0 +1,230 @@
+---
+title: "결과와 solve job"
+description: "서버가 돌려준 결과를 읽는 방법을 설명합니다. 상태, 종료 이유, proof, 측정값, provenance, 그리고 job으로 실행하는 solve를 다룹니다."
+---
+
+solve 결과는 서버를 필요 이상으로 믿지 않아도 읽을 수 있게 만들어져 있습니다. 결과에는 무엇을 요청받았는지가 그대로 다시 담기고, 무엇을 찾았는지와 서버가 그 답을 얼마나 확신하는지가 담깁니다. 계획은 [Problem Definition](/ko/learn/problem-definitions)의 용어로 측정되고, 결과를 만든 소프트웨어의 이름도 함께 나옵니다. 이 페이지에서는 [아키텍처 개요](/ko/learn/architecture)의 배송 예제로 결과를 필드별로 살펴봅니다. 정확한 필드는 [스키마 참조](/specification/draft/schema#solveresult)에 있고, 규칙은 규격의 [solve](/ko/specification/draft/server/solve) 페이지에 있습니다.
+
+## 무엇을 요청받았는가
+
+모든 결과에는 요청의 `solveId`, 서버가 적용한 Problem Definition의 버전과 digest, `appliedSelection`이 담깁니다. `appliedSelection`은 서버가 실제로 사용한 objective와 constraint이며, 기본값이 모두 채워져 있습니다. 클라이언트가 `{"id": "minimize_total_distance", "weight": 1}`을 보냈다면, 결과에는 이 objective의 `scale` 매개변수도 Problem Definition의 기본값인 1로 나옵니다. 서버는 selection을 무시하거나 완화하지 않습니다. 따라서 적용된 selection은 클라이언트가 보낸 selection을 빠짐없이 드러낸 것입니다.
+
+## 무엇을 찾았는가
+
+**`status`**는 계획에 대한 서버의 주장입니다.
+
+- `feasible`: 계획이 Problem Definition의 규칙과 선택한 hard constraint를 모두 지킵니다. 더 좋은 계획이 있는지에 대해서는 아무것도 주장하지 않습니다.
+- `optimal`: 실행 가능한 계획이며, combined objective 값에서 이 계획보다 나은 계획이 없습니다. proof가 뒷받침합니다.
+- `infeasible`: 실행 가능한 계획이 없습니다. proof가 뒷받침합니다.
+- `unknown`: 위의 어느 쪽도 확인하지 못했습니다. 이때도 서버는 찾은 계획 중 가장 좋은 계획을 돌려줄 수 있습니다.
+
+**`termination`**은 탐색을 멈춘 이유입니다. solver가 스스로 끝냈으면 `completed`, 시간 제한에 걸렸으면 `time_limit`입니다. 반복 횟수 같은 다른 한도에 걸렸으면 `search_limit`, 취소되었으면 `cancelled`, 탐색 공간을 모두 탐색했으면 `search_exhausted`입니다. 요청에 issue가 있어 아무것도 탐색하지 않았으면 `invalid_request`입니다.
+
+상태와 종료 이유는 서로 다른 질문에 답합니다. 시간 제한까지 실행해 좋은 계획을 찾은 지역 탐색(local search)은 `feasible`과 `time_limit`을 돌려줍니다. 서버는 시간 초과를 `infeasible`로 보고하지 않습니다.
+
+**`solution`**은 계획이며, Problem Definition의 solution 스키마를 따릅니다. 배송 예제에서는 차량 `v1`이 `a`와 `b`를 차례로 방문하고, 차량 `v2`가 냉장 배송지 `c`와 `d`를 차례로 방문합니다.
+
+{/* include: SolveResult/feasible-two-routes#/solution */}
+```json SolveResult#/solution
+{
+  "routes": [
+    {
+      "vehicle": "v1",
+      "departure": "2030-01-15T08:45:00Z",
+      "stops": [
+        {"visit": "a", "start": "2030-01-15T09:00:00Z"},
+        {"visit": "b", "start": "2030-01-15T09:07:30Z"}
+      ]
+    },
+    {
+      "vehicle": "v2",
+      "departure": "2030-01-15T08:50:00Z",
+      "stops": [
+        {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+        {"visit": "d", "start": "2030-01-15T09:11:40Z"}
+      ]
+    }
+  ]
+}
+```
+{/* end include */}
+
+## 상태와 proof
+
+`optimal`이나 `infeasible` 결과에는 `proof`가 들어 있습니다. 대개는 solver 자신의 보고이며, 이때 두 용어의 뜻은 CP-SAT, Gurobi, HiGHS에서 쓰는 뜻과 같습니다. `provenance`에 solver 이름이 나오므로, 클라이언트는 누구의 보고인지 알 수 있습니다. 최적성 보고에는 objective 값, solver가 증명한 bound, solver가 멈출 때 쓴 gap 허용 오차가 들어 있습니다. proof는 certificate일 수도 있습니다. certificate는 이름이 지정된 검사 프로그램이 서버를 믿지 않고도 검사할 수 있는 proof입니다. 예를 들어 충돌 집합(conflict set)은 선택한 constraint 중 어떤 계획도 한꺼번에 지킬 수 없는 것들을 모은 것이며, 클라이언트가 무엇을 완화해야 하는지도 알려 줍니다. 서버가 돌려줄 수 있는 certificate의 종류는 capability에 나옵니다.
+
+어떤 결과든 `objectiveBound`를 담을 수 있습니다. 지금까지 증명한 가장 좋은 bound입니다. 이 값과 `combinedObjective`로 gap을 구하면, 클라이언트는 `feasible` 계획이 얼마나 좋은지 판단할 수 있습니다.
+
+[참조 Evaluator](/ko/learn/problem-definitions#참조-evaluator)는 계획이 실행 가능한지, 수치가 맞는지 확인할 수 있습니다. 하지만 최적성은 혼자서 확인할 수 없습니다. 최적성을 확인하려면 다른 계획을 모두 보거나, certificate와 그 검사 프로그램이 있어야 하기 때문입니다. `optimal`이라는 주장을 반박하는 방법은 다른 서버가 더 좋은 계획을 찾는 것입니다. 자세한 내용은 규격의 [상태와 proof](/ko/specification/draft/server/solve#상태와-proof)를 참고하십시오.
+
+## 계획을 측정한 값
+
+**`combinedObjective`**는 서버가 최소화하는 값입니다. 보통 숫자 하나이고, selection이 objective에 순위를 매기면 목록입니다. 이 예제에서는 `minimize_total_distance` 하나만 가중치 1로 선택했으므로, 총 거리를 `scale`인 1m로 나눈 16500이며 단위는 없습니다.
+
+**`metrics`**에는 Problem Definition이 정한 metric이 모두 들어 있으며, 각 값은 돌려준 계획 그대로를 측정한 값입니다.
+
+{/* include: SolveResult/feasible-two-routes#/metrics */}
+```json SolveResult#/metrics
+[
+  {"id": "total_distance", "unit": "m", "value": 16500, "reason": null},
+  {"id": "total_duration", "unit": "s", "value": 4050, "reason": null},
+  {"id": "vehicles_used", "unit": "1", "value": 2, "reason": null},
+  {"id": "unassigned_visits", "unit": "1", "value": 0, "reason": null},
+  {
+    "id": "unassigned_penalty",
+    "unit": {"fromInput": "/currency"},
+    "value": 0,
+    "reason": null
+  }
+]
+```
+{/* end include */}
+
+입력만으로는 계산할 수 없는 metric도 있습니다. 예를 들어 단가를 보내지 않았다면 비용을 계산할 수 없습니다. 이런 metric은 `value`가 null이고, `reason`에 이유가 나옵니다.
+
+**`constraints`**에는 선택한 constraint마다 항목이 하나씩 있습니다. 항목에는 constraint의 단위로 잰 `violation`, soft로 선택했을 때의 `penalty`, 그리고 입력이나 solution에서 constraint를 어긴 곳을 가리키는 `locations`가 들어 있습니다.
+
+hard constraint를 어긴 계획도 측정할 수 있습니다. 다음은 클라이언트가 사람이 짠 계획을 [evaluate](/ko/specification/draft/server/evaluate)한 결과입니다. 이 계획은 차량 `v1`에 배송지 세 곳을 맡겨, `v1`이 용량보다 150kg을 더 싣게 됩니다.
+
+{/* include: EvaluateResult/capacity-exceeded#/constraints/0 */}
+```json EvaluateResult#/constraints/0
+{
+  "id": "weight_capacity",
+  "instanceId": "weight_capacity",
+  "unit": "kg",
+  "violation": 150,
+  "penalty": null,
+  "locations": [
+    {"path": "/solution/routes/0", "amount": 150}
+  ],
+  "reason": null
+}
+```
+{/* end include */}
+
+위치는 짐을 너무 많이 실은 경로를 가리키고, 위반량은 constraint의 단위로 잰 초과량입니다. 이렇게 hard constraint를 어긴 계획이 담긴 solve 결과는 절대 `feasible`이 아닙니다. 상태는 `unknown`이거나, 실행 가능한 계획이 없다는 proof와 함께 `infeasible`입니다. 그 계획을 그래도 쓸지는 클라이언트가 정합니다. 이런 계획을 다른 목표와 저울질하고 싶다면, 클라이언트는 그 constraint를 soft로 선택합니다.
+
+## 누가 만들었는가
+
+**`provenance`**에는 구현과 solver의 이름과 버전, 사용한 solve 매개변수, 서버의 한계가 나옵니다. solve 매개변수에는 탐색 전략처럼 서버가 직접 고정한 값도 포함됩니다. `fingerprints`는 서버가 받은 입력과 `appliedSelection`에 나온 적용된 selection의 SHA-256 digest입니다. 이 값과 `problemDefinition.digest`에 있는 Problem Definition의 digest로, 클라이언트는 결과가 자신이 보낸 바로 그 요청에 대한 답인지 확인할 수 있습니다. 로그나 캐시에서 결과와 문제를 짝지을 때도 쓸 수 있습니다.
+
+{/* include: SolveResult/feasible-two-routes#/provenance */}
+```json SolveResult#/provenance
+{
+  "implementation": {"name": "routing.reference", "version": "0.1.0"},
+  "solver": {"name": "ortools", "version": "9.15.6755"},
+  "solveId": "deliveries-001",
+  "solveParameters": {},
+  "limitations": ["Found solutions are feasible, not certified optimal"],
+  "fingerprints": {
+    "input": {
+      "sha256": "30d1a4560cd993d1bbc97ce3e3c06d0cc3b9a49ea23a12e5ab73dcbb007cfdd3"
+    },
+    "selection": {
+      "sha256": "b1a1c2350a4c5e055138e086bd974012ce708024cf255a1545b26f353600dfbc"
+    }
+  }
+}
+```
+{/* end include */}
+
+## 요청에 문제가 있을 때
+
+OCP 메시지로는 유효하지만 문제에 맞지 않는 요청도 있습니다. 예를 들어 거리 행렬에 없는 방문지가 들어 있는 요청입니다. 이런 요청에는 일반 `SolveResult`가 돌아옵니다. 종료 이유는 `termination: "invalid_request"`, 상태는 `unknown`이고, solution은 없으며, `issues`가 문제가 있는 곳을 알려 줍니다.
+
+{/* include: SolveResult/visit-missing-from-matrix#/issues */}
+```json SolveResult#/issues
+[
+  {
+    "code": "UNKNOWN_REFERENCE",
+    "path": "/input/visits/4/id",
+    "message": "e is not in the matrix"
+  }
+]
+```
+{/* end include */}
+
+이 issue는 [validate](/ko/specification/draft/server/validate)가 보고하는 issue와 같습니다. 그래서 클라이언트는 문제를 풀기 전에 요청을 미리 검사할 수 있습니다.
+
+서버가 아예 답할 수 없는 호출도 있습니다. 예를 들어 서버가 받는 크기보다 큰 요청이나 형식이 잘못된 메시지입니다. 이런 호출에는 `Failure`가 돌아옵니다. `Failure`에는 오류 코드, 재시도로 해결될 수 있는지 여부, issue가 들어 있습니다.
+
+{/* include: Failure/request-over-size-limit */}
+```json Failure
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Failure",
+  "solveId": null,
+  "error": {
+    "code": "LIMIT_EXCEEDED",
+    "message": "The request is larger than this server accepts over HTTP",
+    "retryable": false,
+    "issues": [
+      {
+        "code": "LIMIT_EXCEEDED",
+        "path": "",
+        "message": "The request body is 20971520 bytes; this server accepts at most 16777216 bytes over HTTP (sizeLimits.http.maxRequestBytes)"
+      }
+    ]
+  }
+}
+```
+{/* end include */}
+
+오류 코드 목록은 규격의 [실패](/ko/specification/draft/basic#실패)에 있습니다.
+
+## solve job
+
+몇 분씩 걸리는 solve 때문에 연결을 계속 열어 두어서는 안 됩니다. capability의 `jobSupport`가 `optional`이나 `required`인 서버는 solve를 **job**으로 실행합니다. 클라이언트가 job을 시작하면 job ID를 바로 돌려받고, 나중에 그 ID로 job을 조회합니다.
+
+<Steps>
+  <Step title="job 시작하기">
+    클라이언트는 바로 응답받을 때 보내는 것과 같은 `SolveRequest`를 job 작업으로 보냅니다. HTTP에서는 `POST /v1/solve-jobs`입니다. 서버는 `SolveJob`으로 응답합니다.
+
+{/* include: SolveJob/running */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "running",
+  "cancelRequested": false,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:01Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": null
+}
+```
+{/* end include */}
+  </Step>
+  <Step title="끝날 때까지 조회하기">
+    job의 상태는 `queued`, `running`, `done` 중 하나입니다. `done`이 되면 `outcome`에 결과가 담깁니다. 이 값은 바로 응답받았을 때 받았을 `SolveResult`나 `Failure`와 정확히 같습니다.
+
+    `done`은 계획이 아니라 job의 상태입니다. 결론을 내리기 전에 outcome의 status를 먼저 읽으십시오.
+  </Step>
+  <Step title="필요하면 취소하기">
+    취소 요청은 서버에 멈춰 달라고 요청하는 것입니다. job은 종료 이유 `cancelled`와 함께 `done`으로 끝나며, 그때까지 찾은 가장 좋은 계획이 담길 수 있습니다. 취소는 요청일 뿐이므로, job이 `done`이 되어야 solve가 실제로 멈춘 것입니다.
+  </Step>
+</Steps>
+
+시간 예산은 job에서도 바로 응답하는 solve와 같은 뜻입니다. 대기열에서 기다린 시간은 포함하지 않습니다. 서버는 적어도 `expiresAt`까지 job을 보관합니다. job 요청에 대한 응답을 받지 못했다면, 클라이언트는 같은 solve ID로 같은 요청을 다시 보낼 수 있습니다. 그러면 같은 job을 다시 받으며, solve가 두 번 실행되지 않습니다. 누가 job을 읽을 수 있는지를 포함한 규칙은 규격의 [solve job](/ko/specification/draft/server/jobs) 페이지에 있습니다.
+
+## 다음 단계
+
+<CardGroup cols={2}>
+  <Card title="서버 호출하기" icon="laptop-code" href="/ko/develop/call-a-server">
+    Python SDK로 문제를 풀고, job을 폴링하고, 결과를 검증합니다
+  </Card>
+  <Card title="클라이언트가 OCP 서버를 사용하는 방법" icon="route" href="/ko/learn/client-exchange">
+    교환 한 번에서 주고받는 모든 메시지
+  </Card>
+  <Card title="Problem Definition과 Evaluator" icon="scale-balanced" href="/ko/learn/problem-definitions">
+    결과에 나오는 수치가 어디에서 오는지
+  </Card>
+  <Card title="규격: solve" icon="book" href="/ko/specification/draft/server/solve">
+    결과, 상태, 종료 이유에 대한 규칙
+  </Card>
+  <Card title="규격: solve job" icon="book" href="/ko/specification/draft/server/jobs">
+    solve job을 시작하고, 확인하고, 취소하는 방법과 job을 읽을 수 있는 주체
+  </Card>
+</CardGroup>

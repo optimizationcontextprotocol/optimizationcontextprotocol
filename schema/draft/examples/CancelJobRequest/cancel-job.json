@@ -1,0 +1,5 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "CancelJobRequest",
+  "jobId": "job-7f3c2a"
+}

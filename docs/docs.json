@@ -1,0 +1,377 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Optimization Context Protocol",
+  "description": "An open protocol for optimization servers: shared Problem Definitions with reference Evaluators, so any client can call, compare and check solvers.",
+  "colors": {
+    "primary": "#0E7C66",
+    "light": "#3BBF9E",
+    "dark": "#0A5C4C"
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg"
+  },
+  "favicon": "/favicon.svg",
+  "navigation": {
+    "languages": [
+      {
+        "language": "en",
+        "default": true,
+        "banner": {
+          "content": "**First release, 2026-12-31.** The next release may change messages.",
+          "dismissible": false
+        },
+        "tabs": [
+          {
+            "tab": "Documentation",
+            "groups": [
+              {
+                "group": "Get started",
+                "pages": [
+                  "index"
+                ]
+              },
+              {
+                "group": "About OCP",
+                "pages": [
+                  "learn/architecture",
+                  "learn/problem-definitions",
+                  "learn/results-and-jobs",
+                  "learn/client-exchange",
+                  "learn/dispatch",
+                  "learn/where-the-lines-are",
+                  "learn/glossary",
+                  "learn/status"
+                ]
+              },
+              {
+                "group": "Develop with OCP",
+                "pages": [
+                  "develop/build-server",
+                  "develop/use-a-solver",
+                  "develop/call-a-server",
+                  "develop/create-a-definition",
+                  "develop/conformance",
+                  "develop/connect-ai-application",
+                  "develop/deploy",
+                  "develop/troubleshooting",
+                  "develop/sdks"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Specification",
+            "versions": [
+              {
+                "version": "2026-12-31",
+                "default": true,
+                "groups": [
+                  {
+                    "group": "Specification",
+                    "pages": [
+                      "specification/draft/index",
+                      "specification/draft/architecture",
+                      "specification/draft/problem-definitions"
+                    ]
+                  },
+                  {
+                    "group": "Base protocol",
+                    "pages": [
+                      "specification/draft/basic/index",
+                      "specification/draft/basic/selection",
+                      "specification/draft/basic/versioning",
+                      "specification/draft/basic/extensions",
+                      {
+                        "group": "Bindings",
+                        "pages": [
+                          "specification/draft/basic/bindings/index",
+                          "specification/draft/basic/bindings/http",
+                          "specification/draft/basic/bindings/mcp",
+                          "specification/draft/basic/bindings/python-port"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "Server operations",
+                    "pages": [
+                      "specification/draft/server/capability",
+                      "specification/draft/server/input-schema",
+                      "specification/draft/server/validate",
+                      "specification/draft/server/solve",
+                      "specification/draft/server/jobs",
+                      "specification/draft/server/evaluate"
+                    ]
+                  },
+                  {
+                    "group": "Conformance",
+                    "pages": [
+                      "specification/draft/conformance"
+                    ]
+                  },
+                  {
+                    "group": "Reference",
+                    "pages": [
+                      "specification/draft/schema"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Extensions",
+            "pages": [
+              "extensions/overview"
+            ]
+          },
+          {
+            "tab": "Problem Definitions",
+            "groups": [
+              {
+                "group": "Problem Definitions",
+                "pages": [
+                  "problems/overview"
+                ]
+              },
+              {
+                "group": "Current version",
+                "pages": [
+                  "problems/routing-vehicles-0-3",
+                  "problems/scheduling-shifts-0-3",
+                  "problems/inventory-replenishment-0-3"
+                ]
+              },
+              {
+                "group": "Earlier versions",
+                "pages": [
+                  "problems/routing-vehicles-0-2",
+                  "problems/scheduling-shifts-0-2",
+                  "problems/inventory-replenishment-0-2",
+                  "problems/routing-vehicles-0-1",
+                  "problems/scheduling-shifts-0-1",
+                  "problems/inventory-replenishment-0-1"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Registry",
+            "groups": [
+              {
+                "group": "Registry",
+                "pages": [
+                  "develop/registry"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "language": "ko",
+        "banner": {
+          "content": "**첫 릴리스 2026-12-31**입니다. 다음 릴리스에서 메시지가 바뀔 수 있습니다.",
+          "dismissible": false
+        },
+        "tabs": [
+          {
+            "tab": "문서",
+            "groups": [
+              {
+                "group": "시작하기",
+                "pages": [
+                  "ko/index"
+                ]
+              },
+              {
+                "group": "OCP 알아보기",
+                "pages": [
+                  "ko/learn/architecture",
+                  "ko/learn/problem-definitions",
+                  "ko/learn/results-and-jobs",
+                  "ko/learn/client-exchange",
+                  "ko/learn/dispatch",
+                  "ko/learn/where-the-lines-are",
+                  "ko/learn/glossary",
+                  "ko/learn/status"
+                ]
+              },
+              {
+                "group": "OCP로 개발하기",
+                "pages": [
+                  "ko/develop/build-server",
+                  "ko/develop/use-a-solver",
+                  "ko/develop/call-a-server",
+                  "ko/develop/create-a-definition",
+                  "ko/develop/conformance",
+                  "ko/develop/connect-ai-application",
+                  "ko/develop/deploy",
+                  "ko/develop/troubleshooting",
+                  "ko/develop/sdks"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "규격",
+            "versions": [
+              {
+                "version": "2026-12-31",
+                "default": true,
+                "groups": [
+                  {
+                    "group": "규격",
+                    "pages": [
+                      "ko/specification/draft/index",
+                      "ko/specification/draft/architecture",
+                      "ko/specification/draft/problem-definitions"
+                    ]
+                  },
+                  {
+                    "group": "기본 프로토콜",
+                    "pages": [
+                      "ko/specification/draft/basic/index",
+                      "ko/specification/draft/basic/selection",
+                      "ko/specification/draft/basic/versioning",
+                      "ko/specification/draft/basic/extensions",
+                      {
+                        "group": "Binding",
+                        "pages": [
+                          "ko/specification/draft/basic/bindings/index",
+                          "ko/specification/draft/basic/bindings/http",
+                          "ko/specification/draft/basic/bindings/mcp",
+                          "ko/specification/draft/basic/bindings/python-port"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "서버 작업",
+                    "pages": [
+                      "ko/specification/draft/server/capability",
+                      "ko/specification/draft/server/input-schema",
+                      "ko/specification/draft/server/validate",
+                      "ko/specification/draft/server/solve",
+                      "ko/specification/draft/server/jobs",
+                      "ko/specification/draft/server/evaluate"
+                    ]
+                  },
+                  {
+                    "group": "Conformance",
+                    "pages": [
+                      "ko/specification/draft/conformance"
+                    ]
+                  },
+                  {
+                    "group": "참조",
+                    "pages": [
+                      "specification/draft/schema"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Extension",
+            "pages": [
+              "ko/extensions/overview"
+            ]
+          },
+          {
+            "tab": "Problem Definition",
+            "groups": [
+              {
+                "group": "Problem Definition",
+                "pages": [
+                  "ko/problems/overview"
+                ]
+              },
+              {
+                "group": "현재 버전",
+                "pages": [
+                  "ko/problems/routing-vehicles-0-3",
+                  "ko/problems/scheduling-shifts-0-3",
+                  "ko/problems/inventory-replenishment-0-3"
+                ]
+              },
+              {
+                "group": "이전 버전",
+                "pages": [
+                  "ko/problems/routing-vehicles-0-2",
+                  "ko/problems/scheduling-shifts-0-2",
+                  "ko/problems/inventory-replenishment-0-2",
+                  "ko/problems/routing-vehicles-0-1",
+                  "ko/problems/scheduling-shifts-0-1",
+                  "ko/problems/inventory-replenishment-0-1"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Registry",
+            "groups": [
+              {
+                "group": "Registry",
+                "pages": [
+                  "ko/develop/registry"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/optimizationcontextprotocol"
+    }
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "mcp"
+    ]
+  },
+  "seo": {
+    "indexing": "navigable",
+    "metatags": {
+      "robots": "noindex, nofollow"
+    }
+  },
+  "redirects": [
+    {
+      "source": "/problems/writing",
+      "destination": "/develop/create-a-definition"
+    },
+    {
+      "source": "/ko/problems/writing",
+      "destination": "/ko/develop/create-a-definition"
+    },
+    {
+      "source": "/specification/draft/basic/bindings/http-mcp",
+      "destination": "/specification/draft/basic/bindings/http"
+    },
+    {
+      "source": "/ko/specification/draft/basic/bindings/http-mcp",
+      "destination": "/ko/specification/draft/basic/bindings/http"
+    }
+  ],
+  "navbar": {
+    "links": [
+      {
+        "label": "Blog",
+        "href": "/blog"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/optimizationcontextprotocol"
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "ocp-specification",
+  "private": true,
+  "description": "Tooling for the OCP specification: Core's JSON Schema from schema/draft/core.ts, its examples, and the generated documentation.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "generate": "npm run generate:schema && npm run generate:docs",
+    "generate:schema": "npm run generate:schema:json && npm run generate:schema:md",
+    "generate:schema:json": "node scripts/generate-schema.mjs",
+    "generate:schema:md": "node scripts/python.mjs scripts/render_schema_reference.py",
+    "generate:docs": "node scripts/python.mjs problems/routing.vehicles/build.py && node scripts/python.mjs problems/scheduling.shifts/build.py && node scripts/python.mjs problems/inventory.replenishment/build.py && node scripts/python.mjs scripts/render_examples.py && node scripts/python.mjs scripts/render_problem_pages.py",
+    "check": "npm run check:schema && npm run check:docs",
+    "check:schema": "npm run check:schema:ts && npm run check:schema:json && npm run check:schema:examples && npm run check:schema:md && npm run check:definitions && npm run check:packages && npm run check:viewer && npm run check:release",
+    "check:definitions": "node scripts/check-definitions.mjs",
+    "check:packages": "node scripts/python.mjs scripts/packages.py check && node scripts/python.mjs scripts/bump_check.py --self-test && node scripts/python.mjs scripts/check_equivalence.py && node scripts/python.mjs scripts/test_ranked_and_proofs.py",
+    "check:release": "node scripts/python.mjs scripts/check_release.py",
+    "check:viewer": "node scripts/test_viewer.mjs",
+    "check:schema:ts": "tsc --noEmit --strict schema/draft/core.ts",
+    "check:schema:json": "node scripts/generate-schema.mjs --check",
+    "check:schema:examples": "node scripts/validate-examples.mjs",
+    "check:schema:md": "node scripts/python.mjs scripts/render_schema_reference.py --check",
+    "check:docs": "npm run check:docs:terms && npm run check:docs:generated && npm run check:docs:mint && npm run check:docs:links",
+    "check:docs:terms": "node scripts/python.mjs scripts/check_terms.py",
+    "check:docs:generated": "node scripts/python.mjs problems/routing.vehicles/build.py --check && node scripts/python.mjs problems/scheduling.shifts/build.py --check && node scripts/python.mjs problems/inventory.replenishment/build.py --check && node scripts/python.mjs scripts/render_examples.py --check && node scripts/python.mjs scripts/render_problem_pages.py --check",
+    "check:docs:mint": "cd docs && npx -y mint@4.3.160 validate",
+    "check:docs:links": "cd docs && npx -y mint@4.3.160 broken-links --check-anchors",
+    "serve:docs": "cd docs && npx -y mint@4.3.160 dev"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "typescript": "5.9.3",
+    "typescript-json-schema": "0.68.0"
+  }
+}

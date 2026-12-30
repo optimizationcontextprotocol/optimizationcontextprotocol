@@ -1,0 +1,41 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveResult",
+  "solveId": "deliveries-003",
+  "problemDefinition": {
+    "id": "routing.vehicles",
+    "version": "0.3.0",
+    "digest": {
+      "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+    }
+  },
+  "appliedSelection": null,
+  "issues": [
+    {
+      "code": "UNKNOWN_REFERENCE",
+      "path": "/input/visits/4/id",
+      "message": "e is not in the matrix"
+    }
+  ],
+  "status": "unknown",
+  "termination": "invalid_request",
+  "solution": null,
+  "combinedObjective": null,
+  "objectiveBound": null,
+  "proof": null,
+  "metrics": [],
+  "constraints": [],
+  "provenance": {
+    "implementation": {"name": "routing.reference", "version": "0.1.0"},
+    "solver": {"name": "ortools", "version": "9.15.6755"},
+    "solveId": "deliveries-003",
+    "solveParameters": {},
+    "limitations": ["Found solutions are feasible, not certified optimal"],
+    "fingerprints": {
+      "input": {
+        "sha256": "1ebf6b9bb1b6ac310aa459e0079817df8be9a8c77c1f5188badb5eb421056040"
+      },
+      "selection": null
+    }
+  }
+}

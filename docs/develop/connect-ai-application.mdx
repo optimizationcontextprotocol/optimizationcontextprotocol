@@ -1,0 +1,69 @@
+---
+title: "Connect an AI application"
+description: "Give an AI assistant an OCP server as a set of MCP tools, by command or by URL."
+---
+
+An OCP server with the [MCP binding](/specification/draft/basic/bindings/mcp) works in any application that supports the [Model Context Protocol](https://modelcontextprotocol.io). The application, called the host, shows the server's operations to its language model as tools.
+
+## Server on your machine
+
+Many hosts read a JSON file with an `mcpServers` entry, and start the server themselves. Give the command that serves MCP over standard input and output:
+
+```json
+{
+  "mcpServers": {
+    "routing-vehicles": {
+      "command": "uv",
+      "args": [
+        "run", "--directory", "/full/path/to/servers/src/routing-vehicles",
+        "ocp-server-routing-vehicles", "--mcp"
+      ]
+    }
+  }
+}
+```
+
+Use the full path: a host starts the command from a folder of its own. Where the file is, and whether the host asks you to approve the server first, is in the host's documentation.
+
+## Server at a URL
+
+Start the server with `--mcp-http 8001`, or [put it online](/develop/deploy), and give the host the address of its MCP endpoint:
+
+```json
+{
+  "mcpServers": {
+    "routing-vehicles": {
+      "type": "http",
+      "url": "https://ocp.example.org/routing-vehicles/mcp"
+    }
+  }
+}
+```
+
+## Check the connection
+
+The [MCP Inspector](https://github.com/modelcontextprotocol/inspector) connects as a host does. With the JSON above saved as `mcp.json`:
+
+```bash
+npx @modelcontextprotocol/inspector --cli --config mcp.json --server routing-vehicles --method tools/list
+```
+
+It lists eight tools for this server: `ocp_get_capability`, `ocp_get_input_schema`, `ocp_validate`, `ocp_solve`, `ocp_evaluate`, `ocp_start_solve_job`, `ocp_get_solve_job` and `ocp_cancel_solve_job`.
+
+## What to expect from a model
+
+- **The tool list is long.** Each tool carries its full message schema. For this server the list is about 70,000 characters, and a host may give all of it to the model.
+- **A model writes the whole request.** It has to follow the definition's input schema exactly. This works for small problems. For real data, let your application build the request with an SDK and let the model choose objectives and constraints.
+- **Ask for the evidence.** A result says which constraints the plan keeps, by how much it breaks the others, and whether `optimal` was proved. Tell the model to report these, not only the plan.
+- **Hosts have limits of their own.** Many stop a tool call after a set time, and some shorten long answers. Keep the time limit of a solve below the host's, or use the job tools.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Results and solve jobs" icon="clipboard-check" href="/learn/results-and-jobs">
+    What a status means and what it proves
+  </Card>
+  <Card title="Troubleshooting" icon="wrench" href="/develop/troubleshooting">
+    When a server does not answer as expected
+  </Card>
+</CardGroup>

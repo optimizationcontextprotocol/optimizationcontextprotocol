@@ -1,0 +1,167 @@
+---
+title: "Conformance"
+---
+
+A conformance report records which checks a conformance suite ran against an implementation, and their outcomes. It reports only what the checks covered; it is not customer acceptance, a quality guarantee or a right to publish. [Run the conformance suite](/develop/conformance) shows how to check a server.
+
+## Layers
+
+A server is checked in four layers, and the report gives each check's layer. A server can conform to the protocol and still compute a problem's numbers wrongly, so the layers are reported separately.
+
+### Protocol
+
+`layer: "protocol"`. Test material: the protocol suite, the same for every server. It checks the Core schema, every operation and binding, errors, jobs, versions and extensions, and the rules for claims that a result's own contents and the capability settle: a proof's kind, which the capability lists, and its shape, a conflict set's members as hard instances of the result's applied selection ([Certificates](#certificates)), and bounds that the result's own combined objective, or an optimality proof's `objective`, does not beat ([Statuses and proofs](/specification/draft/server/solve#statuses-and-proofs)).
+
+### Problem Definition: input
+
+`layer: "problem_definition_input"`. Test material: the definition's input cases. It checks that valid inputs are accepted and invalid ones rejected with the right issues; input that a [selection](/specification/draft/basic/selection) requires, through the definition's `requiredBy` and `requiredWhenSoft`; the stated meaning of absent input; and that the server's [input schema](/specification/draft/server/input-schema) for each selection it is asked about requires no field the definition leaves optional for that selection.
+
+### Problem Definition: evaluation
+
+`layer: "problem_definition_evaluation"`. Test material: the definition's evaluation cases, its lock's combination cases, and the [reference Evaluator](/learn/problem-definitions#the-reference-evaluator) run on the server's own answers to the cases' inputs. It checks that returned solutions keep the definition's rules and selected hard constraints; that the combined objective, metrics, violations, penalties and locations agree with the reference Evaluator within the agreement tolerances; that each metric and constraint evaluation has the unit the definition declares ([Metrics and constraint evaluations](/specification/draft/server/solve#metrics-and-constraint-evaluations)); that evaluate agrees with solve; that a solver-reported optimum equals the combined objective; and that the definition's own plans contradict none of a result's claims: an `optimal` or `infeasible` status, a bound, or a certificate ([Claims against known plans](#claims-against-known-plans), [Certificates](#certificates)).
+
+### Capability
+
+`layer: "capability"`. Test material: generated from the server's [capability](/specification/draft/server/capability). It checks that:
+
+- declared features work, and undeclared ones are rejected;
+- time limits outside `budget` are rejected;
+- a request within the binding's declared `sizeLimits` is accepted, a larger one is rejected with `LIMIT_EXCEEDED`, and every answer stays within the declared response limit;
+- the served schemas equal the definition's, the digest is the definition's, and the served lock is the definition's lock, whose RFC 8785 SHA-256 is that digest;
+- each version `problemDefinitions` lists is described when asked for, a request for a later patch of a served version is answered with the served version, and a version the server does not serve gets `VERSION_MISMATCH`;
+- [vendor data](/specification/draft/problem-definitions#vendor-data) the server does not read changes nothing: every request is answered the same when vendor data under a key no server declares is added to every object of the input, and when each key the server declares is added, with a value its schema accepts and with one it refuses, to a request that selects none of its `readBy` items: a key's schema applies only when one of them is selected. Definitions published before protocol version `2026-12-11` have no vendor data slot, so this check does not apply to them.
+
+### How checks are judged
+
+In the [Problem Definition](/specification/draft/problem-definitions) layers, a server's response is compared with the case's expected response as the [definition check](/specification/draft/problem-definitions#the-definition-check) compares the Evaluator's: every field of the expected response, `combinedObjective` included; numbers within the agreement tolerances; issues by code, path and rule in any order, a message worded freely; locations in any order.
+
+An issue's path is a JSON Pointer, compared as a string, exactly. There is one exception, for an error a JSON Schema validator reports: `INVALID_DATA` in the input, `UNSUPPORTED_SELECTION` inside an objective's or a constraint's `parameters`, and the issues of an `INVALID_REQUEST` failure for a message that breaks Core's schema, such as a hard instance with a `rank`. Validators place such an error at an object or at a member inside it differently, so there a path also matches when one contains the other, such as `/input/visits/1` and `/input/visits/1/demand`, or `/constraints/0` and `/constraints/0/rank`. A failure's `issues` may be empty; when it lists any, they are compared by these rules, and an issue for a place where the message breaks Core's schema carries `INVALID_DATA`, its path a JSON Pointer into the message. Every other path has one form and is matched exactly: an unknown objective or constraint is `UNSUPPORTED_SELECTION` at `/objectives/{i}/id` or `/constraints/{i}/id`, and `/constraints/5` does not match `/constraints/5/id`.
+
+A case is sent with the request selection that means the same as its applied selection. It does not apply to a server, and is `NOT_APPLICABLE` with the reason, in three situations:
+
+- **A form the server does not offer.** The case's selection is combined with a form that the capability's `combinedObjectiveForms` does not list: `lexicographic` for a selection with ranks, `weighted_sum` for one without. The server refuses such a selection as a whole ([Selection](/specification/draft/basic/selection#selected-objectives-and-constraints)), so it cannot give the case's own issues, whatever they are.
+- **An objective or a constraint the server does not offer.** The case selects an objective or a constraint that the definition has and the capability does not declare, or a constraint with a hardness its declaration does not support. This too holds whatever the case expects.
+- **A selection or an input the server accepts less of.** The capability does not accept the rest of the case's selection, such as a parameter value, or the server's input schema for that selection rejects the case's input, since a server may accept fewer values than the definition ([Defaults](/specification/draft/basic/selection#defaults)). Two kinds of case apply all the same. A case that expects only issues of its selection, `UNSUPPORTED_SELECTION` and `DUPLICATE_ID` at a repeated objective or instance ID, or that breaks the definition's parameter schemas, tests what every server refuses alike. A case that expects only `MISSING_REQUIRED_DATA` is not made inapplicable by the fields it expects missing: a server reports that code for a field the selection requires even when its own input schema for the selection rejects the input, as the [Evaluator](/specification/draft/problem-definitions#packages) does.
+
+In a case that applies although the server's input schema rejects its input, the server also reports `INVALID_DATA` where its schema accepts less than the definition's: `INVALID_DATA` at a place where the definition's input schema accepts the case's input is not compared. Every other issue is. This needs only the definition's input schema, so it holds too when the server refuses the case's selection and gives no input schema for it.
+
+An implementation passes a suite when every check is `PASS` or `NOT_APPLICABLE`; a `NOT_TESTED` check is never a pass. A Problem Definition layer in which no case applies is `NOT_TESTED`, and the report lists every case that does not apply with its reason, so a report shows how much of the definition was tested.
+
+A check of a feature the capability declares absent, such as solve jobs for a server whose `jobSupport` is `forbidden`, is `NOT_APPLICABLE`, with the reason. A suite also checks an extension the server lists, when it knows the extension, following the extension's own conformance section, and reports those checks in the capability layer.
+
+A check in a Problem Definition layer, or a capability check about a served definition, names the definition version in `problemDefinition`; other checks have a null `problemDefinition`.
+
+### By base and part
+
+For a definition built from a [lock](/specification/draft/problem-definitions#bases-parts-and-locks), each case names in `package` the base or the part it belongs to, or the lock for a combination case; a check in a Problem Definition layer names it too, as `package` `{kind, id, version}`. A report then reads part by part: a server can pass the base and every part but `min_rest`, and a client that never selects `min_rest` sees that the failure does not touch it. A part's case selects only that part, so its request is the same in every definition that pins the part, and two servers of different definitions that pin `min_rest` 0.1.0 are compared on the same requests.
+
+Each name is judged on what its base or part defines, as the [definition check](/specification/draft/problem-definitions#the-definition-check) judges a base's or a part's own cases ([Cases of a base or part](/specification/draft/problem-definitions#cases-of-a-base-or-part)). `definition.json` names the base or part that defines each metric, objective and constraint in its `definedBy` ([Assembly](/specification/draft/problem-definitions#assembly)):
+
+- **Under a part's name,** a case of that part is compared on the fields the part defines: the response's validity and issues, each instance's evaluation for a constraint part, and the metrics whose `definedBy` is the part.
+- **Under the base's name,** a case of the base, and every case's metrics whose `definedBy` is the base, the metric an objective part optimizes included: in a case of `minimize_total_distance`, the value of `total_distance` is judged under the base of `routing.vehicles`, which defines it.
+- **Under the lock's name,** a combination case's whole response, and the rest of any case's response: the metrics of parts it does not select, and the combined objective.
+
+**A solve of a case's input** is judged the same way. The numbers the server reports for its own plan, each metric and each instance's evaluation, are compared with the reference Evaluator's field by field, each under the name above. Whether the plan keeps the rules and the selected hard instances, the result's status, and a conflict set are judged under the case's own name, its `package`, since they concern the case's input and selection. The claims about the combined objective, an `optimal` result's optimum, `objectiveBound`, and a proof's `objective` and `bound`, are judged under the lock's name, as the combined objective is.
+
+The package's copy of each case expects the assembled Evaluator's whole response, combined objective included, so every field is compared, each under one name: a server whose combined objective is wrong fails under the lock, and still passes `min_rest` when it measures `min_rest` right. The lock's combination cases select several parts at once and check how they combine: a weighted sum of several terms, soft and hard instances together, the checks of the whole selection, and a ranked selection. The combined objective is also checked on the server's own answers, through the reference Evaluator of the definition the server serves. Checking real results at runtime with the same reference Evaluator is useful, but it is not conformance.
+
+### Claims against known plans
+
+A case's plan is a known feasible plan for a solve when the case has the same input as the solve and its plan keeps every rule and every hard instance of the result's applied selection, each within its `satisfiedWithin`, as the reference Evaluator measures it under that selection. A suite holds every known feasible plan, measured so, against the result of each solve of a case's input, and the solve's check `FAIL`s when one:
+
+- exists, and the result is `infeasible`;
+- beats the result's `objectiveBound`, or an optimality proof's `bound`, by more than the agreement tolerance of the combined objective;
+- beats an `optimal` result's `combinedObjective` by more than the proof's gap tolerances or the agreement tolerance, whichever allows more ([Statuses and proofs](/specification/draft/server/solve#statuses-and-proofs)).
+
+Under `lexicographic`, a list's item i is the i-th distinct rank used, in increasing order ([Ranked objectives](/specification/draft/server/solve#ranked-objectives)). A plan beats a list when, at the first item where the two differ by more than those tolerances, its item is lower; and it beats item i of a bound when it equals the result's list on every earlier item, within the agreement tolerance, and its item i is lower than the bound's by more than that tolerance.
+
+**An answer without a plan.** When the server answers a case's input `infeasible`, with a proof, and returns no plan, there is no plan of its own to measure. The solve's check `FAIL`s when a known feasible plan or a refuted [certificate](#certificates) contradicts the answer. It `PASS`es only when something confirms the answer: a case of the definition with the same input and the same applied selection states that they admit no plan, or the suite runs a full check of the proof and the proof holds. Otherwise nothing confirmed the answer, and the check is `NOT_TESTED`, with the reason; as for every check, `NOT_TESTED` is never a pass. An `unknown` answer without a plan claims nothing, and the check is `NOT_TESTED`.
+
+**A case that admits no plan.** A case may state, in `expected.infeasible`, that its input and selection admit no plan, with a conflict set the definition check confirmed by trying every solution, or with a reason why it gives none ([Cases that admit no plan](/specification/draft/problem-definitions#cases-that-admit-no-plan)). A suite solves that input with that selection and expects `infeasible`: a server that answers `infeasible` `PASS`es, with or without a plan of its own, its proof checked as any other. A server that returns a plan that keeps the rules and every hard instance of the applied selection, as the reference Evaluator measures it, refutes the case. Its plan is judged as any plan, and the server passes when the plan's numbers agree; the check's reason names the case's statement as refuted, a defect of the definition for its author to fix, not a failure of the server.
+
+### Certificates
+
+A certificate is checked by what its [kind](/specification/draft/server/solve#statuses-and-proofs) says must hold, not by the checker it names. In the protocol layer, a suite checks every result's proof against the capability: a certificate of a kind the capability's [`certificateKinds`](/specification/draft/server/capability#certificate-kinds) does not list `FAIL`s, whatever else it holds, as an undeclared feature does; `solver_reported` is not a certificate and is always allowed.
+
+For an `infeasible` result with a `conflict_set`, a suite checks, in the protocol layer, since the result alone settles it, that:
+
+- the certificate has its kind's shape: `data.instances`, a list of instance IDs, and `data.minimal`, and a `checker` with `id`, `version` and `digest`;
+- every member is an instance ID of the result's `appliedSelection`, and that instance is hard there. A soft member, or an ID the applied selection does not have, makes the certificate invalid, and the check `FAIL`s.
+
+In the Problem Definition evaluation layer, since it needs the definition's cases, it checks that no case plan refutes it: a case of the same definition with the same input whose solution keeps every rule and satisfies every member, each with its parameters as applied, within its `satisfiedWithin`, shows the members admit a solution, and the check `FAIL`s. No plan can show that a set is not minimal; only a full check tests `minimal`.
+
+A full check of the proof is optional, since it may need a complete search: a suite that runs one follows the kind's rule, here that the rules and the members admit no solution and, when `minimal`, that leaving out any one member admits one, by any complete method, and reports it as its own check.
+
+A certificate of a vendor's kind is checked by the rule of the extension that carries it ([Statuses and proofs](/specification/draft/server/solve#statuses-and-proofs)). A suite that knows that extension follows the extension's own conformance section. A capability that lists a vendor's kind which none of its declared extensions carries `FAIL`s; a suite can tell only when it knows every extension the capability declares, and otherwise reports that check `NOT_TESTED`. A suite that does not know the extension that carries a kind checks a proof of that kind for its Core shape only, and reports the kind's rule `NOT_TESTED`.
+
+{/* Examples: generated by scripts/render_examples.py from schema/draft/examples. Edit those, not this section. */}
+
+### Example
+
+This report checks the exchange in [How a client uses an OCP server](/learn/client-exchange).
+
+**Report.** The suite's report on the implementation.
+
+```json Conformance
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Conformance",
+  "implementation": {"name": "routing.reference", "version": "0.1.0"},
+  "artifact": {
+    "sha256": "047b0fb00faed5464603c353edf9b1cec0af297e0542b479da5ad7d8908ce4ba"
+  },
+  "suite": {"id": "ocp.transcript", "version": "0.1.0"},
+  "problemDefinitions": [
+    {"id": "routing.vehicles", "version": "0.3.0"}
+  ],
+  "checks": [
+    {
+      "id": "deliveries-001",
+      "layer": "problem_definition_evaluation",
+      "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+      "status": "PASS",
+      "reason": "Transcript semantics independently checked; execution not attested"
+    },
+    {
+      "id": "execution-attestation",
+      "layer": "protocol",
+      "problemDefinition": null,
+      "status": "NOT_TESTED",
+      "reason": "Offline transcript cannot prove this artifact produced the response"
+    },
+    {
+      "id": "other-problems-bindings-solvers",
+      "layer": "protocol",
+      "problemDefinition": null,
+      "status": "NOT_TESTED",
+      "reason": "Only explicitly listed problem transcripts were checked"
+    }
+  ]
+}
+```
+
+{/* End of generated examples. */}
+
+## Outside the definition
+
+A server may offer objectives, constraints and metrics of its own. That does not break conformance, but a pass covers only what the definition defines. So a report lists, in `outsideDefinition`, what lies outside it, for each Problem Definition checked: in `declaredByServer`, the server's own objectives, constraints and metrics, with their vendor-prefixed IDs and definitions as the [capability](/specification/draft/server/capability#objectives-and-constraints-the-definition-does-not-define) declares them, and the [vendor data](/specification/draft/server/capability#vendor-data) keys it reads. They are declared by the server and not checked against the definition, and they change no check's outcome. [Run the conformance suite](/develop/conformance#outside-the-definition) shows an example.
+
+## Data types
+
+### Conformance
+
+{/* fields: Conformance */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"Conformance"` | yes |  |
+| `implementation` | [`Implementation`](/specification/draft/schema#implementation) | yes | The implementation that was checked. |
+| `artifact` | [`Digest`](/specification/draft/schema#digest) | no | The SHA-256 of the exact artifact that was checked, when the suite was given it; a check of a running server, by its address, has none. |
+| `suite` | [`Reference`](/specification/draft/schema#reference) | yes | The conformance suite and its version. |
+| `problemDefinitions` | array of [`Reference`](/specification/draft/schema#reference) | yes | The Problem Definition versions checked. At least 1 item. |
+| `checks` | array of [`ConformanceCheck`](/specification/draft/schema#conformancecheck) | yes | Each check that ran, with its layer and outcome. At least 1 item. |
+| `outsideDefinition` | array of [`OutsideDefinition`](/specification/draft/schema#outsidedefinition) | no | For each Problem Definition checked, what the server offers beyond it: its own objectives, constraints and metrics. It does not change any check's outcome. |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+{/* end fields */}
+
+A check's `status` is `PASS`, `FAIL`, `NOT_TESTED` or `NOT_APPLICABLE`, and every check gives a reason.

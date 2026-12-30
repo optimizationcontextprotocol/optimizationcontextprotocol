@@ -1,0 +1,72 @@
+---
+title: "아키텍처"
+---
+
+OCP는 최적화 문제를 풀어야 하는 애플리케이션과 그 문제를 풀 수 있는 서버를 연결합니다. 의미를 정하는 것은 서버나 연결이 아니라 공개된 Problem Definition입니다. 그래서 클라이언트는 요청을 보내기 전에도 결과가 무엇을 뜻하는지 알 수 있습니다. 각 구성 요소는 [아키텍처 개요](/ko/learn/architecture)에서 실제로 주고받는 예시와 함께 설명합니다.
+
+## OCP란 무엇인가
+
+OCP는 최적화 서버에 문제를 풀거나, 요청을 검사하거나, solution을 측정해 달라고 요청하고, 그 답을 정해진 의미대로 읽기 위한 프로토콜입니다. 답에서 다음을 알 수 있습니다.
+
+- **무엇을 요청했는지:** 적용된 [Problem Definition](/ko/specification/draft/problem-definitions) 버전과 [selection](/ko/specification/draft/basic/selection)을 그대로 돌려줍니다.
+- **무엇을 찾았는지:** 상태(`feasible`, `optimal`, `infeasible`, `unknown`)와 탐색이 멈춘 이유를 알려 주고, `optimal`과 `infeasible`에는 proof를 함께 담습니다.
+- **각 숫자가 어디서 왔는지:** 문제마다 [참조 Evaluator](/ko/learn/problem-definitions#참조-evaluator)가 숫자를 정의합니다. 어떤 클라이언트든 참조 Evaluator를 실행해 서버의 숫자를 직접 확인할 수 있습니다.
+
+OCP는 메시지와 작업을 정의합니다. 전달은 MCP, HTTP, 한 프로세스 안의 함수 호출처럼 이미 있는 방식에 맡기고, OCP의 작업을 각 방식에 어떻게 대응시키는지만 정의합니다([binding](/ko/specification/draft/basic/bindings)). 연결, 프레이밍, 인증, 서버 찾기는 해당 프로토콜의 몫입니다.
+
+## OCP가 아닌 것
+
+OCP는 전송 프로토콜이나 RPC 프로토콜, 에이전트끼리 협업하는 프로토콜, 모델링 언어, solver API, 워크플로 엔진, 데이터 플랫폼, 품질 보증이 아닙니다. 클라이언트는 데이터를 보내고 Problem Definition이 제공하는 것 중에서 고를 뿐, 모델을 보내지 않습니다. [solve job](/ko/specification/draft/server/jobs)은 solve 한 번만 다룹니다. 서버는 solve job의 수명과 solution에 명시한 보존 기간이 지나면 아무것도 보관하지 않습니다. [conformance](/ko/specification/draft/conformance)는 서버가 프로토콜을 따른다는 것을 보여 줄 뿐, solution이 좋다는 것을 보여 주지 않습니다. 이런 일을 대신 맡는 것은 [OCP가 다루는 범위](/ko/learn/where-the-lines-are#ocp가-아닌-것)에서 소개합니다.
+
+## Problem Definition은 프로토콜과 나란히 있습니다
+
+OCP는 [Problem Definition](/ko/specification/draft/problem-definitions)에 무엇을 담는지, 이름과 버전을 어떻게 붙이는지, 어떻게 제공하고 검사하는지를 정의합니다. Problem Definition은 저마다 따로 버전을 붙여 공개하며, Core는 어떤 Problem Definition에도 의존하지 않습니다. 사용자의 목표에 맞는 selection을 고르는 방법처럼 AI 에이전트를 위한 안내는 Core에 속하지 않습니다. 이런 안내를 정의한다면 [Extension](/ko/specification/draft/basic/extensions)으로 정의합니다.
+
+## solver, OCP 서버, 애플리케이션이 각각 하는 일
+
+- **solver:** 수학 모델을 탐색합니다. OR-Tools CP-SAT, Gurobi, PyVRP 등이 있습니다. 클라이언트는 solver를 고를 수 없습니다. solver의 이름과 버전은 각 결과의 provenance에 기록됩니다.
+- **OCP 서버:** 하나 이상의 Problem Definition 버전을 제공합니다. 지원하는 것을 capability에 선언하고, 모든 요청을 풀기 전에 전체를 검증합니다. 결과에는 종료 이유, proof(있는 경우), metric, constraint 평가, provenance를 담아 반환합니다.
+- **클라이언트:** 서버의 capability를 읽고, 명시적인 selection과 입력을 담아 요청을 보내고, 각 응답을 자신이 보낸 요청과 대조합니다.
+- **애플리케이션:** 사람과 업무 프로세스를 지원합니다. 화면, 승인, 표시용 반올림, 서버 선택, 재시도, 여러 solve 연결이 여기에 속합니다. 이런 일은 서버에 넣지 않습니다. 여러 애플리케이션에 같은 도움이 필요하다면 Core가 아니라 Extension에 속합니다.
+
+실행할 때 서버는 '어떻게'를 숨길 수 있지만 '무엇'은 숨기지 않습니다. 어떤 solver를 실행했는지, 모델을 어떻게 만들었는지, 탐색을 어떤 단계로 나누었는지는 서버가 알아서 할 일입니다. 반면 계획이 무엇인지, 어떤 규칙을 지키는지, 계획을 측정하는 모든 숫자는 Problem Definition을 따르며 Problem Definition에 비추어 검사할 수 있습니다. 서버는 클라이언트가 solve 매개변수로 탐색을 조정하게 할 수 있습니다(MAY). solve 매개변수는 결과의 의미를 바꾸지 않습니다. 클라이언트는 solver를 보고 호환성을 판단하지 않습니다.
+
+## 누가 무엇을 설정하는가
+
+메시지를 주고받을 때 일어나는 일을 바꿀 수 있는 주체는 셋이며, 저마다 정해진 경로 하나로만 바꿉니다. 이와 별도로 서버의 내부 설정은 서버가 탐색하는 방식을 바꿀 수 있습니다.
+
+- **Problem Definition 작성자**는 문제의 의미를 바꿉니다. 입력, 규칙, metric, objective, constraint와 그 기본값입니다. 경로: 공개된 [Problem Definition](/ko/specification/draft/problem-definitions).
+- **서버 운영자**는 서버가 제공하는 것과 탐색하는 방식을 바꿉니다. 받는 objective·constraint·값, 시간 제한과 메시지 크기, 지원하는 Extension, solve 매개변수와 그 기본값입니다. 경로: 클라이언트가 호출하기 전에 읽는 [capability](/ko/specification/draft/server/capability).
+- **클라이언트**는 요청하는 내용을 바꿉니다. 입력, selection, solve 매개변수, 시간 예산입니다. 경로: 요청.
+- **서버 내부 설정**은 서버가 탐색하는 방식을 바꿉니다. 스레드, 캐시, 서비스 주소, 자격 증명입니다. 경로: 클라이언트가 설정할 수 있는 것은 없습니다. 내부 설정에 따라 돌아오는 계획은 달라질 수 있어도 계획의 의미는 달라지지 않습니다. seed나 worker 수처럼 계획을 바꿀 수 있는 고정 설정은 [`provenance.solveParameters`](/ko/specification/draft/server/solve#provenance)에 보고합니다.
+
+이 밖의 경로로 결과에 영향을 주는 것은 없습니다. 설정이 입력을 채우는 일은 없습니다. 답의 의미를 바꿀 만한 서버 설정은 capability에 나타나야 하며, 그렇지 않으면 존재하지 않습니다. 돌아오는 계획을 바꿀 수 있는 설정은 결과와 함께 보고합니다.
+
+## 설계 원칙
+
+각 원칙은 주고받는 값이나 주장에 대한 네 가지 질문 중 하나에 답합니다.
+
+**무슨 의미인가?**
+
+- **Core는 도메인을 모릅니다.** 경로, 차량, 근무는 Problem Definition에 속합니다. Core는 모든 최적화 요청과 응답에 공통인 것만 담습니다.
+- **단어는 평소의 의미를 유지합니다.** hard constraint는 모든 실행 가능한 solution에서 지켜지고, soft constraint는 다른 것과 절충할 수 있습니다. objective는 최적화하고, metric은 측정합니다. 어떤 플래그도 이를 바꾸지 않습니다.
+- **엔진이 아니라 문제가 정합니다.** 규칙, 값이 없을 때의 의미, 공식은 독립적으로 만든 두 번째 구현도 똑같이 택할 만한 것이어야 합니다([이식성 테스트](/ko/develop/create-a-definition#이식성-테스트)). 어떤 엔진이 다르게 동작하면 해당 서버의 capability가 그 사실을 밝힙니다.
+- **버전은 정해진 규칙에 따라 맞춥니다.** Problem Definition은 주 버전과 부 버전이 같으면 일치하며, 패치는 보지 않습니다. 패치는 스키마와 수치를 바꾸지 않기 때문입니다. 프로토콜, Extension, conformance suite의 버전은 정확히 일치해야 합니다. 그 밖에는 버전 번호로 아무것도 추론하지 않습니다([버전 관리](/ko/specification/draft/basic/versioning)).
+
+**누가 정하는가?**
+
+- **주체도 하나, 경로도 하나입니다.** Problem Definition은 값이 없을 때의 의미를 포함해 의미를 정합니다. 서버 운영자는 서버가 제공하는 것과 탐색하는 방식을 capability에서 정합니다. 클라이언트는 자신의 선택을 요청에 밝힙니다([누가 무엇을 설정하는가](#누가-무엇을-설정하는가) 참고).
+- **서버는 선언하고 클라이언트는 고릅니다.** 클라이언트는 capability에 있는 것 중에서 고르며, 서버는 selection을 무시하거나 완화하지 않습니다.
+
+**클라이언트가 볼 수 있는가?**
+
+- **추측하지 않고, 숨기지 않습니다.** 요청은 의미를 정하는 모든 것을 담습니다. 결과는 기본값을 포함해 적용한 모든 값과, 계획을 바꿀 수 있는 모든 설정을 보여 줍니다. 기본값은 Problem Definition이 정하며 모든 서버에서 같습니다. 서버는 클라이언트가 고르지 않은 것을 대신 채우지 않습니다.
+
+**검사할 수 있는가?**
+
+- **모든 것을 검사할 수 있습니다.** Problem Definition이 밝히는 것은 Evaluator가 계산하거나 case가 고정합니다. 서버가 선언하는 것은 conformance 검사가 테스트합니다.
+- **주장에는 근거가 따릅니다.** `optimal`과 `infeasible`에는 누구의 판단인지 밝히는 proof가 따릅니다. 서버가 보고하는 모든 숫자는 Problem Definition의 참조 Evaluator로 확인할 수 있습니다.
+
+## Capability 선언
+
+클라이언트는 문제를 보내기 전에 서버의 [capability](/ko/specification/draft/server/capability)를 읽습니다. 다른 프로토콜의 capability 협상(negotiation)과 같은 역할을 하지만, 실제로 협상하는 것은 없습니다. 서버가 제공하는 Problem Definition 버전, objective, constraint, selection 스키마를 밝히면, 클라이언트는 그 범위 안에서 요청을 보내거나 그 서버를 쓰지 않습니다.

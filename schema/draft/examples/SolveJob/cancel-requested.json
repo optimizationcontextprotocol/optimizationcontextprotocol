@@ -1,0 +1,12 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "running",
+  "cancelRequested": true,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:01Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": null
+}

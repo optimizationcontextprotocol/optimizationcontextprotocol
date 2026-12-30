@@ -1,0 +1,72 @@
+---
+title: "What is the Optimization Context Protocol (OCP)?"
+sidebarTitle: "What is OCP?"
+description: "An open protocol for asking an optimization server to solve a problem, and for reading and checking what it returns."
+---
+
+The Optimization Context Protocol (OCP) is an open protocol for asking an optimization server to solve a problem and for reading what it returns. A client learns what a server offers, sends a problem with an explicit choice of objectives and constraints, and gets back a plan that says what was found, how sure the server is, and which software produced it.
+
+Optimization services today each speak their own language. One routing service treats a time window as a hard limit, another as a preference; one says "optimal" for the best plan it found in time, another only for a plan it proved best. OCP fixes the meaning in shared, versioned **[Problem Definitions](/learn/problem-definitions)**, each with a **[reference Evaluator](/learn/problem-definitions#the-reference-evaluator)**: a small program that computes every number a server reports. Any server that solves the same definition reads a request the same way, and anyone can re-check its answer.
+
+## What can OCP enable?
+
+- An AI assistant can plan tomorrow's deliveries by calling a routing server, and tell the user which time windows the plan keeps and which it breaks.
+- A planning tool can send the same problem to two solvers and compare their plans on the same numbers.
+- A team can swap one scheduling engine for another without rewriting what its requests mean.
+- A planner can check a plan made by hand against the same rules a solver uses.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    App[Application] --> Client
+    Client -- "capability, validate, solve, evaluate" --> Server[OCP server]
+    Server --> Solver[Solver]
+    Definition[(Problem Definition)] -. "fixes what every number means" .-> Client
+    Definition -.-> Server
+```
+
+- The **protocol** (Core) defines the messages between a client and a server. It knows nothing about vehicles or shifts.
+- A **Problem Definition**, such as [`routing.vehicles`](/problems/routing-vehicles-0-3), defines one class of problems: its input, its solution, the objectives and constraints a client can choose, and a reference Evaluator. Use one published here, or [write your own](/develop/create-a-definition).
+- A **server** solves a Problem Definition with any solver it likes, and declares exactly what it supports.
+- **Bindings** carry the messages: over HTTP, over MCP for AI applications, or as a function call in one process.
+
+## Start building
+
+<CardGroup cols={2}>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    Serve a Problem Definition with the Python SDK and your own solver
+  </Card>
+  <Card title="Call a server" icon="laptop-code" href="/develop/call-a-server">
+    Read a capability, solve a problem and check the result yourself
+  </Card>
+  <Card title="Check conformance" icon="list-check" href="/develop/conformance">
+    Run the conformance runner against a server
+  </Card>
+  <Card title="Create a Problem Definition" icon="file-code" href="/develop/create-a-definition">
+    Package a new problem with its Evaluator and cases
+  </Card>
+</CardGroup>
+
+## Learn more
+
+<CardGroup cols={2}>
+  <Card title="Status and known limits" icon="traffic-light" href="/learn/status">
+    What is settled, what may change, and what does not work yet
+  </Card>
+  <Card title="Glossary" icon="book-open" href="/learn/glossary">
+    Every term in a sentence or two
+  </Card>
+  <Card title="Architecture overview" icon="sitemap" href="/learn/architecture">
+    The parts of an OCP exchange and how a request flows through them
+  </Card>
+  <Card title="Problem Definitions and Evaluators" icon="scale-balanced" href="/learn/problem-definitions">
+    Why every number depends on a reference Evaluator
+  </Card>
+  <Card title="Results and solve jobs" icon="clipboard-check" href="/learn/results-and-jobs">
+    Statuses, proofs, measurements and long-running solves
+  </Card>
+  <Card title="Specification" icon="book" href="/specification/draft">
+    The normative rules for every message and operation
+  </Card>
+</CardGroup>

@@ -1,0 +1,246 @@
+---
+title: "Architecture overview"
+description: "The parts of an OCP exchange, the operations a server offers, and how one request flows through them."
+---
+
+This page explains the parts of OCP and how they work together, with one small delivery problem as the example. The rules themselves are in the specification's [Architecture](/specification/draft/architecture) page; this page explains them in plain words and points there for detail.
+
+## Scope
+
+OCP covers what passes between a client and an optimization server: what the server offers, what the client asks for, and what comes back. It does not cover how a server builds its model, which solver it runs, how it is deployed, or how an application shows a plan to people. [Where the lines are](/learn/where-the-lines-are) goes through those boundaries one by one.
+
+Evaluation is at the center of OCP. Because every problem has a reference Evaluator that reads only an input, a selection and a solution, any answer can be checked without knowing how it was found, and two servers' answers can be compared on the same numbers.
+
+## Participants
+
+Five parts meet in an OCP exchange.
+
+```mermaid
+flowchart LR
+    App[Application] --> Client
+    Client -- "OCP messages over a binding" --> Server[OCP server]
+    Server --> Solver[Solver]
+    Definition[(Problem Definition)] -. defines the problem .-> Client
+    Definition -. defines the problem .-> Server
+```
+
+**The application** serves people or processes: a dispatch tool, a planning spreadsheet, an AI assistant. It decides what to solve and what to do with the plan.
+
+**The client** is the part of the application that speaks OCP. It reads what a server offers, builds requests, and checks each answer against the request it sent.
+
+**The OCP server** serves one or more versions of a [Problem Definition](/learn/problem-definitions). It declares what it supports, checks every request, runs a solver, and returns the plan with its numbers in the definition's terms.
+
+**The solver** is the software that searches, such as OR-Tools, HiGHS or a heuristic written for the job. A client never talks to it directly; the result names it, so the client knows whose work it is.
+
+**The Problem Definition** fixes what the problem means for both sides: the input, the solution, the objectives and constraints a client can choose, and a reference Evaluator that computes every number. [Problem Definitions and Evaluators](/learn/problem-definitions) explains them.
+
+### How the parts divide the work
+
+**At run time, a server hides how, never what.** Which solver ran, how the model was built, and whether a plan was searched in several stages are the server's own business; the result names only the software and the solve parameters it used, in its provenance. What the plan is, which rules it keeps and every number it is measured by follow the Problem Definition and can be checked against it.
+
+**At design time, how shapes what.** A Problem Definition is written by people who know what can be solved, so it depends on methods. The test for a definition is portability: could another method solve it without copying the first server's quirks? A definition that passes is a shared problem; one that fails is still valid, as a definition specific to one server.
+
+**Application work stays out of servers.** Showing a plan, retrying with a looser setting, falling back to another solver when one fails, or asking a person, are choices an application makes and can see. A server that made them silently would change what a result means without saying so.
+
+**Definitions sit beside the protocol.** Core depends on no Problem Definition, much as HTTP relates to media types, FHIR to its profiles or Kubernetes to custom resources. A problem is a class of optimization problems, as operations research uses the word; one dataset of it is an instance, which a request carries as its `input`. OCP does not limit how close to a business or to a mathematical model a problem is; the problems published with the specification are close to the business.
+
+## Layers
+
+OCP has two layers, like most protocols built on others.
+
+**Core** defines the messages and what they mean: a capability, a solve request, a result, a failure. Every message is JSON with a `protocolVersion` and a `kind`, and the [schema reference](/specification/draft/schema) gives each one's fields. Core knows no domain; vehicles and shifts belong to Problem Definitions.
+
+**Bindings** carry Core messages. OCP does not invent a transport; it says how its operations map onto ones that exist:
+
+- **HTTP**: one path per operation, such as `POST /v1/solve`.
+- **MCP**: one tool per operation, so an AI application can call an OCP server like any other MCP server.
+- **In-process**: a function call, for a client and server in the same program.
+
+The same request means the same thing over every binding. See [Bindings](/specification/draft/basic/bindings) for each mapping.
+
+## Operations
+
+A server offers five operations. A client typically uses them in this order:
+
+| Operation | What the client learns |
+| --- | --- |
+| [Get capability](/specification/draft/server/capability) | Which Problem Definition the server solves, which objectives and constraints it accepts, its time limits, and a suggested selection |
+| [Get input schema](/specification/draft/server/input-schema) | Exactly which input fields a given selection needs on this server |
+| [Validate](/specification/draft/server/validate) | Whether a request would be accepted, without solving it |
+| [Solve](/specification/draft/server/solve) | A plan and its measurements, answered directly or through a [solve job](/specification/draft/server/jobs) |
+| [Evaluate](/specification/draft/server/evaluate) | The measurements of a plan the client already has |
+
+Nothing is negotiated: the capability plays the part that capability negotiation plays in other protocols, but the server only states what it offers; the client asks within it or uses another server. Each request carries everything that decides its meaning, so a server keeps no session between calls.
+
+## One exchange, step by step
+
+Two vans must serve four deliveries in a morning, each van within its shift, two deliveries within a time window, and one delivery needs a refrigerated van. The server solves [`routing.vehicles`](/problems/routing-vehicles-0-3) version 0.3.0.
+
+<Steps>
+  <Step title="Read the capability">
+    The client asks what the server offers. The answer names the Problem Definition, with its schemas and the digest of the exact package, lists the objectives and constraints the server accepts, its time limits, and a selection it suggests:
+
+{/* include: GetCapabilityResult/routing-vehicles-server#/suggestedSelection */}
+```json GetCapabilityResult#/suggestedSelection
+{
+  "objectives": [
+    {"id": "minimize_total_distance", "weight": 1}
+  ],
+  "constraints": [
+    {"id": "weight_capacity", "hardness": "hard"},
+    {"id": "time_windows", "hardness": "hard"},
+    {"id": "shifts", "hardness": "hard"},
+    {"id": "all_visits_assigned", "hardness": "hard"}
+  ]
+}
+```
+{/* end include */}
+
+    The full capability is in [How a client uses an OCP server](/learn/client-exchange).
+  </Step>
+  <Step title="Choose a selection and send the problem">
+    A selection says what to optimize and which constraints are hard or soft. The client sends it with the input and a time limit:
+
+{/* include: SolveRequest/two-vans-four-visits */}
+```json SolveRequest
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveRequest",
+  "solveId": "deliveries-001",
+  "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+  "input": {
+    "depot": "hub",
+    "vehicles": [
+      {
+        "id": "v1",
+        "capacity": {"weight": 600},
+        "shift": {"start": "2030-01-15T08:00:00Z", "end": "2030-01-15T12:00:00Z"}
+      },
+      {
+        "id": "v2",
+        "capacity": {"weight": 700},
+        "shift": {"start": "2030-01-15T08:00:00Z", "end": "2030-01-15T12:00:00Z"},
+        "skills": ["refrigerated"]
+      }
+    ],
+    "visits": [
+      {
+        "id": "a",
+        "demand": {"weight": 300},
+        "serviceTime": 300,
+        "timeWindow": {"start": "2030-01-15T09:00:00Z", "end": "2030-01-15T10:00:00Z"}
+      },
+      {
+        "id": "b",
+        "demand": {"weight": 200},
+        "serviceTime": 300
+      },
+      {
+        "id": "c",
+        "demand": {"weight": 400},
+        "serviceTime": 600,
+        "timeWindow": {"start": "2030-01-15T09:00:00Z", "end": "2030-01-15T11:00:00Z"},
+        "requiredSkills": ["refrigerated"]
+      },
+      {
+        "id": "d",
+        "demand": {"weight": 250},
+        "serviceTime": 300
+      }
+    ],
+    "matrix": {
+      "nodes": ["hub", "a", "b", "c", "d"],
+      "distances": [
+        [0, 2000, 3000, 4000, 5000],
+        [2000, 0, 1500, 3500, 4500],
+        [3000, 1500, 0, 2500, 3500],
+        [4000, 3500, 2500, 0, 1000],
+        [5000, 4500, 3500, 1000, 0]
+      ],
+      "durations": [
+        [0, 200, 300, 400, 500],
+        [200, 0, 150, 350, 450],
+        [300, 150, 0, 250, 350],
+        [400, 350, 250, 0, 100],
+        [500, 450, 350, 100, 0]
+      ]
+    }
+  },
+  "objectives": [
+    {"id": "minimize_total_distance", "weight": 1}
+  ],
+  "constraints": [
+    {"id": "weight_capacity", "hardness": "hard"},
+    {"id": "time_windows", "hardness": "hard"},
+    {"id": "shifts", "hardness": "hard"},
+    {"id": "all_visits_assigned", "hardness": "hard"}
+  ],
+  "solveParameters": {},
+  "budget": {"timeLimitMs": 1000}
+}
+```
+{/* end include */}
+  </Step>
+  <Step title="Read the result">
+    The server checks the request, runs its solver, and measures the plan with the definition's Evaluator. The result echoes the solve ID, the definition version and the selection it applied, and says what was found: status `feasible`, termination `completed`, a combined objective of 16500, and this plan:
+
+{/* include: SolveResult/feasible-two-routes#/solution */}
+```json SolveResult#/solution
+{
+  "routes": [
+    {
+      "vehicle": "v1",
+      "departure": "2030-01-15T08:45:00Z",
+      "stops": [
+        {"visit": "a", "start": "2030-01-15T09:00:00Z"},
+        {"visit": "b", "start": "2030-01-15T09:07:30Z"}
+      ]
+    },
+    {
+      "vehicle": "v2",
+      "departure": "2030-01-15T08:50:00Z",
+      "stops": [
+        {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+        {"visit": "d", "start": "2030-01-15T09:11:40Z"}
+      ]
+    }
+  ]
+}
+```
+{/* end include */}
+
+    `feasible` means the plan keeps every hard constraint selected. It does not claim the plan is the best one; that needs `optimal` and a proof. [Results and solve jobs](/learn/results-and-jobs) explains each field.
+  </Step>
+  <Step title="Check it, if it matters">
+    Because the Evaluator is published with the definition, the client can run it on the returned plan and confirm every number. The Python SDK does this in one call; see [Call a server](/develop/call-a-server#check-a-result-yourself).
+  </Step>
+</Steps>
+
+[How a client uses an OCP server](/learn/client-exchange) shows the same exchange in full, every message as sent, including a plan checked by hand and a selection the server refuses.
+
+## Who sets what
+
+Each value in an exchange has one owner, and each owner has one channel:
+
+- The **Problem Definition author** sets what the problem means, in the published definition.
+- The **server operator** sets what the server offers and how it searches, in the capability.
+- The **client** sets what it asks for, in the request.
+
+A server never fills in a choice the client did not make, and the result shows every value applied, defaults included. The specification's [Who configures what](/specification/draft/architecture#who-configures-what) and [Design principles](/specification/draft/architecture#design-principles) give the full rules.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Problem Definitions and Evaluators" icon="scale-balanced" href="/learn/problem-definitions">
+    What a definition fixes and how its Evaluator settles every number
+  </Card>
+  <Card title="Results and solve jobs" icon="clipboard-check" href="/learn/results-and-jobs">
+    How to read a result, and how long solves run as jobs
+  </Card>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    Serve routing.vehicles with the Python SDK
+  </Card>
+  <Card title="Call a server" icon="laptop-code" href="/develop/call-a-server">
+    The same exchange in Python
+  </Card>
+</CardGroup>

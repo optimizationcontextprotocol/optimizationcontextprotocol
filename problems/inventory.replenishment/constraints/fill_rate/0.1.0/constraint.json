@@ -1,0 +1,137 @@
+{
+  "kind": "ConstraintPackage",
+  "id": "fill_rate",
+  "version": "0.1.0",
+  "base": {
+    "id": "inventory.replenishment",
+    "version": "^0.3.0"
+  },
+  "unit": "1",
+  "penaltyUnit": {
+    "fromInput": "/currency"
+  },
+  "description": "Each product in scope meets at least `minimum` of its demand over the horizon. A product's fill rate is units met over units demanded, and 1 when it has no demand. The violation is the sum over products of the minimum minus the fill rate, where positive.",
+  "parametersSchema": {
+    "type": "object",
+    "properties": {
+      "minimum": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.95
+      },
+      "products": {
+        "type": "array",
+        "uniqueItems": true,
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "parameterFields": [
+    {
+      "name": "minimum",
+      "unit": "1",
+      "whenAbsent": null,
+      "description": "The least fill rate each product in scope must reach, from 0 to 1."
+    },
+    {
+      "name": "products",
+      "unit": null,
+      "whenAbsent": "Every product.",
+      "description": "The IDs of the products in scope. An empty list, like an absent one, means every product."
+    }
+  ],
+  "location": "A product in scope whose fill rate is below the minimum.",
+  "penalty": "The sum over located products of the minimum minus the fill rate, times the product's total demand, times its lost sale cost: what the sales short of the target are worth.",
+  "satisfiedWithin": 1e-09,
+  "input": {
+    "fields": [
+      {
+        "path": "/products/-/lost_sale_cost",
+        "schema": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000000.0
+        }
+      }
+    ],
+    "vendorData": [],
+    "requires": [],
+    "requiresWhenSoft": []
+  },
+  "inputFields": [
+    {
+      "path": "/products/-/lost_sale_cost",
+      "description": "The cost of one unit of demand not met, which prices a soft fill rate's shortfall.",
+      "unit": {
+        "fromInput": "/currency"
+      },
+      "presence": "optional",
+      "requiredBy": [],
+      "requiredWhenSoft": [
+        "fill_rate"
+      ],
+      "whenAbsent": "Lost sales have no price, so fill_rate cannot be selected soft: a soft instance needs every product's lost sale cost, in its scope or not.",
+      "whenEmpty": null
+    }
+  ],
+  "issueCodes": [],
+  "metrics": [],
+  "module": {
+    "path": "measure.py",
+    "digest": {
+      "sha256": "1d7cccb7bdf887af909aff0f9dd8c4ba1a8faa5a6be45eebacf0a91131a29a96"
+    },
+    "runtime": "python3-stdlib"
+  },
+  "cases": [
+    {
+      "path": "cases/fill-rate-below-minimum.json",
+      "digest": {
+        "sha256": "fe2400b7b12c586c8885398f10c2aca493581861491017815d36b2f2accd99df"
+      },
+      "layer": "problem_definition_evaluation"
+    },
+    {
+      "path": "cases/fill-rate-scope-and-empty-scope.json",
+      "digest": {
+        "sha256": "ef6408cc9edc0d07af488252fbd37cfb4109621186bd5acdf3588b6ed59cf309"
+      },
+      "layer": "problem_definition_evaluation"
+    },
+    {
+      "path": "cases/fill-rate-scope-unknown-product.json",
+      "digest": {
+        "sha256": "b21d58d712d6511178b81315cca45f9a78908ccc784811e8808786cbd06dc22f"
+      },
+      "layer": "problem_definition_input"
+    },
+    {
+      "path": "cases/fill-rate-soft-with-scales.json",
+      "digest": {
+        "sha256": "d5d3338bbee97bcc93e9da50788f8785190fb6c0edc32a20e073c4ef77c6fd1a"
+      },
+      "layer": "problem_definition_evaluation"
+    },
+    {
+      "path": "cases/lost-sale-cost-missing-outside-scope.json",
+      "digest": {
+        "sha256": "76c8f13fd2883e20a1b274b66652bbfa5f95c360b1ba7af550f63e1a4356a155"
+      },
+      "layer": "problem_definition_input"
+    },
+    {
+      "path": "cases/lost-sale-cost-missing-when-soft.json",
+      "digest": {
+        "sha256": "4130f9dcdf3b090af68933ac1b993ebd014980c06dbc96c4edc35f79f9d8d94b"
+      },
+      "layer": "problem_definition_input"
+    }
+  ],
+  "extensions": {}
+}

@@ -1,0 +1,35 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Conformance",
+  "implementation": {"name": "routing.reference", "version": "0.1.0"},
+  "artifact": {
+    "sha256": "047b0fb00faed5464603c353edf9b1cec0af297e0542b479da5ad7d8908ce4ba"
+  },
+  "suite": {"id": "ocp.transcript", "version": "0.1.0"},
+  "problemDefinitions": [
+    {"id": "routing.vehicles", "version": "0.3.0"}
+  ],
+  "checks": [
+    {
+      "id": "deliveries-001",
+      "layer": "problem_definition_evaluation",
+      "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+      "status": "PASS",
+      "reason": "Transcript semantics independently checked; execution not attested"
+    },
+    {
+      "id": "execution-attestation",
+      "layer": "protocol",
+      "problemDefinition": null,
+      "status": "NOT_TESTED",
+      "reason": "Offline transcript cannot prove this artifact produced the response"
+    },
+    {
+      "id": "other-problems-bindings-solvers",
+      "layer": "protocol",
+      "problemDefinition": null,
+      "status": "NOT_TESTED",
+      "reason": "Only explicitly listed problem transcripts were checked"
+    }
+  ]
+}

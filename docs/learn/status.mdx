@@ -1,0 +1,61 @@
+---
+title: "Status and known limits"
+description: "Which parts of OCP are settled, which may still change, what does not work yet, and which versions to use together."
+---
+
+This page describes the release of `2026-12-31`, the first. It says what you can build on, what may change, and what is missing, so that you do not have to find out by trying.
+
+## What each part promises
+
+| Part | Status | What that means for you |
+| --- | --- | --- |
+| Protocol `2026-12-31` | **Released** | Its messages do not change. A later change that breaks one gets a new date, and a server can support both. |
+| `routing.vehicles`, `scheduling.shifts`, `inventory.replenishment` 0.3.0 | **Released** | These versions never change. A later version may be shaped differently, since they are below 1.0. |
+| Python SDK 0.1.0 | **Usable, may change** | It follows the protocol. The names of its functions and options can change in 0.2. |
+| Conformance runner 0.1.0 | **Usable, may change** | It checks a server as described in [Check conformance](/develop/conformance). It gains checks over time, so a server that passes today can fail a new one. |
+| Reference servers | **Examples** | They are written to be read and to compare with. They are not tuned for production. |
+| Registry | **Preview** | A public preview runs at [registry.preview.optimizationcontextprotocol.io](https://registry.preview.optimizationcontextprotocol.io). Its data and API may change, and it may be reset. |
+| [Extensions](/extensions/overview) | **None published yet** | The protocol says how an extension appears in messages. No extension is published with this release. |
+
+What each version number promises is on [Versioning and compatibility](/specification/draft/basic/versioning).
+
+## Versions that work together
+
+| Piece | Use |
+| --- | --- |
+| Protocol | `2026-12-31` |
+| Python SDK and conformance runner | 0.1.0 of each |
+| Problem Definitions | 0.3.0 for anything new; servers may also serve 0.2.0 |
+| Python | 3.12 or later |
+
+Definition versions 0.1.0, 0.1.1 and 0.2.0 were published before definitions were built from parts. They remain so that earlier results can be checked, and no new version will take their form.
+
+**To move from definition 0.2.0 to 0.3.0:** the input and the solution keep the same shape, and the same plan gets the same numbers. Change the version in your requests, and copy the 0.3.0 package with `ocp-definition sync`. The definition's digest is different, so replace a stored one.
+
+## What does not work yet
+
+| Limit | What to do meanwhile |
+| --- | --- |
+| Python is the only language with an SDK | In another language, build from the [schema](/specification/draft/schema) and check the server with the [conformance runner](/develop/conformance) |
+| A server built with the Python SDK cannot offer objectives or constraints of its own, and its solver sees only the `vendorData` keys that the definition declares | Write a [part of your own](/develop/create-a-definition) and serve a definition that pins it |
+| The Python SDK refuses a message nested more than 512 levels deep; the protocol sets no limit | Keep inputs shallower than that; other implementations may stop earlier |
+| Solve jobs in the Python SDK are kept in memory | A restart loses them; send the solve again |
+| The tool for publishing to the registry is not public yet | Share the package from your own git repository; others copy it with `ocp-definition sync` |
+| The registry has no form for a server reached over MCP by URL | List its HTTP address, or its package |
+| Only an Evaluator run as a program of its own is supported, and the published ones need Python on the `PATH` | Install Python 3 beside a server or client written in another language |
+| The software of this release was tested on Linux and macOS, not on Windows | On Windows, use a Linux container where it matters; report what fails elsewhere |
+
+## What a check does not prove
+
+- **`optimal` is the server's claim.** The Evaluator measures one plan, so it cannot show that no better one exists. The result says whether the claim rests on the solver's word or on a certificate.
+- **Conformance is not quality.** A server that passes gives honest numbers in the right form. It may still give poor plans, or be slow.
+- **An Evaluator is a program.** Checking a result runs the code in the definition package. For a definition from someone you do not know, run it where it can do no harm.
+- **A definition's digest pins its lock, not the files built from it.** Someone who changes `evaluator.py` in a copied package can leave the digest as it was. Copy packages with `ocp-definition sync` or `fetch` from a source you trust. With the base and parts at hand, `ocp-definition assemble --check` builds the package again and compares.
+
+## Planned, not started
+
+These have no date, and nothing should be built on them:
+
+- Solve jobs carried by MCP's own tasks, once those settle.
+
+Something missing or wrong here? Open an issue in the [specification's repository](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol).

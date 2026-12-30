@@ -1,0 +1,332 @@
+---
+title: "Solve jobs"
+---
+
+A solve job is a solve that the server runs in the background, keeps until the job's `expiresAt`, and lets the client collect later. The client sends the same `SolveRequest` as for a [direct solve](/specification/draft/server/solve), and the job's outcome is the `SolveResult` or `Failure` that a direct answer would have been. The request, the [time budget](/specification/draft/server/solve#time-budget) and the outcome mean exactly what they mean when the server answers directly. The pattern is MCP's task-augmented request ([MCP tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)) and Google's long-running operation ([AIP-151](https://google.aip.dev/151)).
+
+## Job support
+
+Whether a server answers a solve directly, as a job, or either is its capability's [`jobSupport`](/specification/draft/server/capability#job-support): `forbidden`, `optional` or `required`; how it keeps jobs is its `jobs` policy. A server offers the job operations when its `jobSupport` is `optional` or `required`, and a binding that offers jobs offers all three (see [Bindings](/specification/draft/basic/bindings#what-every-binding-shares)). Each [binding](/specification/draft/basic/bindings) defines how a client starts, gets and cancels a job: in HTTP, `POST /v1/solve-jobs`, `GET /v1/solve-jobs/{jobId}` and `POST /v1/solve-jobs/{jobId}/cancel`; in MCP, the tools `ocp_start_solve_job`, `ocp_get_solve_job` and `ocp_cancel_solve_job`.
+
+## Protocol messages
+
+A job has three operations: start a solve job, get a job, and cancel a job. The examples follow [Solve's example](/specification/draft/server/solve#example), run as a job on a server that offers jobs.
+
+### Start a solve job
+
+The client sends a `SolveRequest`, exactly as for a direct solve. The server MUST validate the request in the same way. If the request is valid, the server returns a `SolveJob` at once and solves in the background; if it has issues, the server returns the `SolveResult` a direct solve would, with termination `invalid_request` and the issues, and creates no job; if the call cannot be answered, it returns a `Failure`.
+
+**Example.** The client sends the `SolveRequest` of [Solve's example](/specification/draft/server/solve#example). The server answers at once with the job, still running.
+
+{/* include: SolveJob/running */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "running",
+  "cancelRequested": false,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:01Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": null
+}
+```
+{/* end include */}
+
+### Get a job
+
+The client follows the job with a `GetJobRequest`, which carries the job's `jobId`. The server returns the `SolveJob`, or a `Failure`.
+
+**Example.** Looked up later, the job is done. Its `outcome` is the same `SolveResult` the server would have returned directly.
+
+{/* include: GetJobRequest/get-job */}
+```json GetJobRequest
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "GetJobRequest",
+  "jobId": "job-7f3c2a"
+}
+```
+{/* end include */}
+
+{/* include: SolveJob/done */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "done",
+  "cancelRequested": false,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:02Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": {
+    "protocolVersion": "2026-12-31",
+    "kind": "SolveResult",
+    "solveId": "deliveries-001",
+    "problemDefinition": {
+      "id": "routing.vehicles",
+      "version": "0.3.0",
+      "digest": {
+        "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+      }
+    },
+    "appliedSelection": {
+      "objectives": [
+        {
+          "id": "minimize_total_distance",
+          "weight": 1,
+          "parameters": {"scale": 1}
+        }
+      ],
+      "constraints": [
+        {
+          "id": "weight_capacity",
+          "instanceId": "weight_capacity",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        },
+        {
+          "id": "time_windows",
+          "instanceId": "time_windows",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        },
+        {
+          "id": "shifts",
+          "instanceId": "shifts",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        },
+        {
+          "id": "all_visits_assigned",
+          "instanceId": "all_visits_assigned",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        }
+      ]
+    },
+    "issues": [],
+    "status": "feasible",
+    "termination": "completed",
+    "solution": {
+      "routes": [
+        {
+          "vehicle": "v1",
+          "departure": "2030-01-15T08:45:00Z",
+          "stops": [
+            {"visit": "a", "start": "2030-01-15T09:00:00Z"},
+            {"visit": "b", "start": "2030-01-15T09:07:30Z"}
+          ]
+        },
+        {
+          "vehicle": "v2",
+          "departure": "2030-01-15T08:50:00Z",
+          "stops": [
+            {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+            {"visit": "d", "start": "2030-01-15T09:11:40Z"}
+          ]
+        }
+      ]
+    },
+    "combinedObjective": 16500,
+    "objectiveBound": null,
+    "proof": null,
+    "metrics": [
+      {
+        "id": "total_distance",
+        "unit": "m",
+        "value": 16500,
+        "reason": null
+      },
+      {
+        "id": "total_duration",
+        "unit": "s",
+        "value": 4050,
+        "reason": null
+      },
+      {"id": "vehicles_used", "unit": "1", "value": 2, "reason": null},
+      {
+        "id": "unassigned_visits",
+        "unit": "1",
+        "value": 0,
+        "reason": null
+      },
+      {
+        "id": "unassigned_penalty",
+        "unit": {"fromInput": "/currency"},
+        "value": 0,
+        "reason": null
+      }
+    ],
+    "constraints": [
+      {
+        "id": "weight_capacity",
+        "instanceId": "weight_capacity",
+        "unit": "kg",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      },
+      {
+        "id": "time_windows",
+        "instanceId": "time_windows",
+        "unit": "s",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      },
+      {
+        "id": "shifts",
+        "instanceId": "shifts",
+        "unit": "s",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      },
+      {
+        "id": "all_visits_assigned",
+        "instanceId": "all_visits_assigned",
+        "unit": "1",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      }
+    ],
+    "provenance": {
+      "implementation": {"name": "routing.reference", "version": "0.1.0"},
+      "solver": {"name": "ortools", "version": "9.15.6755"},
+      "solveId": "deliveries-001",
+      "solveParameters": {},
+      "limitations": ["Found solutions are feasible, not certified optimal"],
+      "fingerprints": {
+        "input": {
+          "sha256": "30d1a4560cd993d1bbc97ce3e3c06d0cc3b9a49ea23a12e5ab73dcbb007cfdd3"
+        },
+        "selection": {
+          "sha256": "b1a1c2350a4c5e055138e086bd974012ce708024cf255a1545b26f353600dfbc"
+        }
+      }
+    }
+  }
+}
+```
+{/* end include */}
+
+### Cancel a job
+
+The client can ask to stop the job with a `CancelJobRequest`, which carries the job's `jobId`. The server returns the `SolveJob`, or a `Failure`. See [Cancelling](#cancelling) for what happens to the solve.
+
+**Example.** The client asks to cancel the job while it runs. The server returns the job with `cancelRequested` set; the job is still `running` until the solve stops.
+
+{/* include: CancelJobRequest/cancel-job */}
+```json CancelJobRequest
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "CancelJobRequest",
+  "jobId": "job-7f3c2a"
+}
+```
+{/* end include */}
+
+{/* include: SolveJob/cancel-requested */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "running",
+  "cancelRequested": true,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:01Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": null
+}
+```
+{/* end include */}
+
+## States
+
+A job starts `queued` or `running` and ends `done`. A server MUST NOT move a job out of `done`.
+
+A `queued` or `running` job has a null `outcome`. A `done` job's `outcome` is the `SolveResult` or `Failure` that a direct answer to the same request would have been, and it MUST carry the job's solve ID.
+
+`state` describes the job, not the answer. A job is `done` whether its result is `optimal`, `infeasible` or `unknown`, so a client MUST read the outcome before drawing any conclusion about the problem.
+
+## Cancelling
+
+A `CancelJobRequest` asks the server to stop the solve. The server sets `cancelRequested` and returns the job. Cancellation is a request: a client MUST NOT assume that the solve stopped until the job is `done`.
+
+A job that is cancelled before its solve finishes ends `done` with a `SolveResult` whose termination is `cancelled`. The server MAY include the best plan found so far: with status `feasible` when it satisfies every hard instance, otherwise with status `unknown`. Without a plan the status is `unknown` and `solution` is null. If the solve finishes first, the outcome is its result as usual. Cancelling a `done` job changes nothing, `cancelRequested` included.
+
+## Keeping jobs
+
+- **Lifetime.** A server MUST keep a job, and its outcome once it is done, at least until `expiresAt`, and MUST NOT move `expiresAt` earlier. After that it SHOULD delete the job, with its request and outcome, promptly.
+- **Recovery.** If the server cannot finish a job, for example because it restarted, the job ends `done` with a `Failure`; it does not disappear. A server that cannot keep jobs across a restart says so with `keptAcrossRestart: false` in its capability's [`jobs`](/specification/draft/server/capability#job-support) policy.
+- **Limits.** A server SHOULD limit how many unfinished jobs one caller can have and how long it keeps jobs, and MUST state both in its capability's `jobs` policy, as `maxUnfinishedPerCaller` and `retentionSeconds`. A job request beyond a limit gets a `Failure` with the code `LIMIT_EXCEEDED`, and no job is created.
+
+## Access to jobs
+
+A job holds the caller's input and solution, so a job ID alone MUST NOT be enough to read it wherever the server can tell callers apart. The rules follow MCP's task isolation ([MCP tasks, security considerations](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#security-considerations)).
+
+- **When the binding identifies callers,** for example through authentication, a server MUST tie each job to the caller that created it, and MUST NOT return or cancel a job for any other caller; its `jobs` policy says `access: "caller"`.
+- **When it does not,** as with a single-user process over stdio or loopback, a server MUST generate job IDs that cannot be guessed, such as random UUIDs ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)). It MUST say `access: "anyone_with_job_id"` in its `jobs` policy, and SHOULD keep jobs for a short time.
+
+Authentication itself belongs to the binding and the deployment; OCP does not define it. A server SHOULD rate-limit job lookups, so that job IDs cannot be found by trying them.
+
+## Repeated job requests
+
+If the response to a job request is lost, the client does not learn the job's ID. Because a [solve ID](/specification/draft/basic#solve-ids) always names the same request, the client can send the same solve again safely, as with Google's request identification ([AIP-155](https://google.aip.dev/155)):
+
+- If the same caller sends a job request whose solve ID belongs to a job the server still keeps, and the request is the same, the server MUST return that job and MUST NOT start another solve.
+- If the request differs, the server MUST return a `Failure` with the code `SOLVE_ID_CONFLICT`, and MUST NOT start a solve.
+- A client MAY therefore send the same job request again after a lost response. A repeated direct solve is solved again, because a server that answers directly does not remember solve IDs.
+
+The client names the solve with its `solveId`; the server names the job with a `jobId` it generates, which [access to the job](#access-to-jobs) depends on, as Kubernetes objects have a client-chosen name and a server-generated UID.
+
+## Data types
+
+### GetJobRequest and CancelJobRequest
+
+{/* fields: GetJobRequest CancelJobRequest */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"GetJobRequest"` \| `"CancelJobRequest"` | yes |  |
+| `jobId` | string | yes | The job, as the server named it. At least 1 character. |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+{/* end fields */}
+
+### SolveJob
+
+{/* fields: SolveJob */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"SolveJob"` | yes |  |
+| `jobId` | string | yes | Chosen by the server, unique among the jobs it keeps. Not a credential. Separate from `solveId`, which the client chooses and may be guessable. At least 1 character. |
+| `solveId` | string | yes | The solve the job runs, as named by the client. Sending the same solve again returns this job. At least 1 character. |
+| `state` | `"queued"` \| `"running"` \| `"done"` | yes | `queued`, `running` or `done`. |
+| `outcome` | null \| [`SolveResult`](/specification/draft/schema#solveresult) \| [`Failure`](/specification/draft/schema#failure) | yes | How the solve ended, the `SolveResult` or `Failure` a direct answer would have been; null until the job is `done`. |
+| `cancelRequested` | boolean | yes | Whether the client has asked to cancel the job. |
+| `createdAt` | string (date-time) | yes | When the server created the job (RFC 3339). |
+| `updatedAt` | string (date-time) | yes | When the job last changed (RFC 3339). |
+| `expiresAt` | string (date-time) | yes | Until when the server keeps the job and its outcome (RFC 3339). |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+{/* end fields */}
+
+## Error handling
+
+A fault while a job runs is not an error of the call that looks the job up: the job ends `done` with the `Failure` as its outcome. Looking up or cancelling a job that the server does not have, no longer keeps or keeps for another caller returns a `Failure` with the code `NOT_FOUND` and a null `solveId`. A solve ID reused for a different request gets `SOLVE_ID_CONFLICT`, and one beyond the server's limits gets `LIMIT_EXCEEDED`.

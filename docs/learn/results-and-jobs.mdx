@@ -1,0 +1,230 @@
+---
+title: "Results and solve jobs"
+description: "How to read what a server returns: status, termination, proofs, measurements, provenance, and solves that run as jobs."
+---
+
+A solve result is written to be read without trusting the server more than necessary. It echoes what was asked, says what was found and how sure the server is, measures the plan in the [Problem Definition](/learn/problem-definitions)'s terms, and names the software that produced it. This page goes through a result field by field, with the delivery example from the [architecture overview](/learn/architecture). The exact fields are in the [schema reference](/specification/draft/schema#solveresult), and the rules in [Solve](/specification/draft/server/solve).
+
+## What was asked
+
+Every result repeats the request's `solveId`, names the definition version the server applied with its digest, and gives the `appliedSelection`: the objectives and constraints the server actually used, with every default filled in. If a client sent `{"id": "minimize_total_distance", "weight": 1}`, the result shows the objective's `scale` parameter too, at the definition's default of 1. A server never ignores or relaxes a selection, so the applied selection is the one sent, made explicit.
+
+## What was found
+
+**`status`** is the server's claim about the plan:
+
+- `feasible`: the plan keeps the definition's rules and every hard constraint selected. Nothing is claimed about whether a better plan exists.
+- `optimal`: a feasible plan that no other plan beats on the combined objective, backed by a proof.
+- `infeasible`: no feasible plan exists, backed by a proof.
+- `unknown`: neither was established. The server may still return the best plan it found.
+
+**`termination`** says why the search stopped: `completed` when the solver finished on its own, `time_limit`, `search_limit` for another limit such as an iteration count, `cancelled`, `search_exhausted` when the whole search space was explored, or `invalid_request` when nothing was searched because the request had issues.
+
+Status and termination answer different questions. A local search that ran until its time limit and found a good plan returns `feasible` with `time_limit`. A server never reports a timeout as `infeasible`.
+
+**`solution`** is the plan, in the form of the definition's solution schema. For the delivery example, van `v1` serves `a` then `b`, and van `v2` serves the refrigerated delivery `c` then `d`:
+
+{/* include: SolveResult/feasible-two-routes#/solution */}
+```json SolveResult#/solution
+{
+  "routes": [
+    {
+      "vehicle": "v1",
+      "departure": "2030-01-15T08:45:00Z",
+      "stops": [
+        {"visit": "a", "start": "2030-01-15T09:00:00Z"},
+        {"visit": "b", "start": "2030-01-15T09:07:30Z"}
+      ]
+    },
+    {
+      "vehicle": "v2",
+      "departure": "2030-01-15T08:50:00Z",
+      "stops": [
+        {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+        {"visit": "d", "start": "2030-01-15T09:11:40Z"}
+      ]
+    }
+  ]
+}
+```
+{/* end include */}
+
+## Statuses and proofs
+
+An `optimal` or `infeasible` result carries a `proof`. Most often it is the solver's own report, in the sense CP-SAT, Gurobi or HiGHS give those words, with the solver named in `provenance` so the client knows whose word it is. An optimality report gives the objective, the bound the solver proved, and the gap tolerances at which it stopped. A proof can instead be a certificate that a named checker checks without trusting the server, such as a conflict set: some of the selected constraints that no plan satisfies together, which also tells the client what to relax. A server's capability lists the kinds of certificate it may return.
+
+Any result may also carry `objectiveBound`, the best bound proved so far. With `combinedObjective` it gives the gap a client can judge a `feasible` plan by.
+
+The [reference Evaluator](/learn/problem-definitions#the-reference-evaluator) can confirm that a plan is feasible and that its numbers are right. It cannot confirm optimality on its own: that would need every other plan, or a certificate and its checker. A better plan from another server is what refutes an `optimal` claim. See [Statuses and proofs](/specification/draft/server/solve#statuses-and-proofs).
+
+## How the plan measures up
+
+**`combinedObjective`** is the value the server minimizes, a number, or a list when the selection ranks its objectives: here, with only `minimize_total_distance` selected at weight 1, the total distance in meters divided by the objective's `scale` of 1 meter, 16500, a pure number.
+
+**`metrics`** lists every metric the definition defines, measured on the plan as returned:
+
+{/* include: SolveResult/feasible-two-routes#/metrics */}
+```json SolveResult#/metrics
+[
+  {"id": "total_distance", "unit": "m", "value": 16500, "reason": null},
+  {"id": "total_duration", "unit": "s", "value": 4050, "reason": null},
+  {"id": "vehicles_used", "unit": "1", "value": 2, "reason": null},
+  {"id": "unassigned_visits", "unit": "1", "value": 0, "reason": null},
+  {
+    "id": "unassigned_penalty",
+    "unit": {"fromInput": "/currency"},
+    "value": 0,
+    "reason": null
+  }
+]
+```
+{/* end include */}
+
+A metric the input cannot give, such as a cost when no rates were sent, has a null `value` and a `reason`.
+
+**`constraints`** has one entry per selected constraint: its `violation` in the constraint's unit, its `penalty` when selected soft, and `locations` pointing into the input or the solution where it is broken.
+
+A plan can break a hard constraint and still be measured. Here a client [evaluated](/specification/draft/server/evaluate) a plan made by hand that puts three deliveries on van `v1`, which then carries 150 kg more than its capacity:
+
+{/* include: EvaluateResult/capacity-exceeded#/constraints/0 */}
+```json EvaluateResult#/constraints/0
+{
+  "id": "weight_capacity",
+  "instanceId": "weight_capacity",
+  "unit": "kg",
+  "violation": 150,
+  "penalty": null,
+  "locations": [
+    {"path": "/solution/routes/0", "amount": 150}
+  ],
+  "reason": null
+}
+```
+{/* end include */}
+
+The location points at the overloaded route, and the violation is the excess in the constraint's unit. A solve result whose plan breaks a hard constraint like this is never `feasible`: its status is `unknown`, or `infeasible` with a proof that no feasible plan exists. The client decides whether the plan is still of use. A client that wants such plans traded off instead selects the constraint as soft.
+
+## Who produced it
+
+**`provenance`** names the implementation and the solver with their versions, the solve parameters used, including any the server fixed itself, such as a search strategy, and the server's limitations. Its `fingerprints` are the SHA-256 digests of the input the server received and of the selection it applied, as `appliedSelection` shows it; with the definition's digest in `problemDefinition.digest`, a client can confirm the result answers exactly the request it sent, and a log or a cache can match results to problems:
+
+{/* include: SolveResult/feasible-two-routes#/provenance */}
+```json SolveResult#/provenance
+{
+  "implementation": {"name": "routing.reference", "version": "0.1.0"},
+  "solver": {"name": "ortools", "version": "9.15.6755"},
+  "solveId": "deliveries-001",
+  "solveParameters": {},
+  "limitations": ["Found solutions are feasible, not certified optimal"],
+  "fingerprints": {
+    "input": {
+      "sha256": "30d1a4560cd993d1bbc97ce3e3c06d0cc3b9a49ea23a12e5ab73dcbb007cfdd3"
+    },
+    "selection": {
+      "sha256": "b1a1c2350a4c5e055138e086bd974012ce708024cf255a1545b26f353600dfbc"
+    }
+  }
+}
+```
+{/* end include */}
+
+## When the request has problems
+
+A request that is valid OCP but wrong for the problem, such as a visit missing from the distance matrix, gets a normal `SolveResult` with `termination: "invalid_request"`, status `unknown`, no solution, and `issues` saying where:
+
+{/* include: SolveResult/visit-missing-from-matrix#/issues */}
+```json SolveResult#/issues
+[
+  {
+    "code": "UNKNOWN_REFERENCE",
+    "path": "/input/visits/4/id",
+    "message": "e is not in the matrix"
+  }
+]
+```
+{/* end include */}
+
+These are the same issues [validate](/specification/draft/server/validate) reports, so a client can check a request before solving it.
+
+A call the server cannot answer at all, such as a request larger than the server accepts or a malformed message, gets a `Failure` instead, with an error code, whether retrying can help, and issues:
+
+{/* include: Failure/request-over-size-limit */}
+```json Failure
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Failure",
+  "solveId": null,
+  "error": {
+    "code": "LIMIT_EXCEEDED",
+    "message": "The request is larger than this server accepts over HTTP",
+    "retryable": false,
+    "issues": [
+      {
+        "code": "LIMIT_EXCEEDED",
+        "path": "",
+        "message": "The request body is 20971520 bytes; this server accepts at most 16777216 bytes over HTTP (sizeLimits.http.maxRequestBytes)"
+      }
+    ]
+  }
+}
+```
+{/* end include */}
+
+[Failures](/specification/draft/basic#failures) lists the error codes.
+
+## Solve jobs
+
+A solve that takes minutes should not hold a connection open. A server whose capability has `jobSupport` set to `optional` or `required` runs a solve as a **job**: the client starts it, gets a job ID back at once, and looks it up later.
+
+<Steps>
+  <Step title="Start the job">
+    The client sends the same `SolveRequest` it would send for a direct answer, to the job operation (`POST /v1/solve-jobs` over HTTP). The server answers with a `SolveJob`:
+
+{/* include: SolveJob/running */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "running",
+  "cancelRequested": false,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:01Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": null
+}
+```
+{/* end include */}
+  </Step>
+  <Step title="Look it up until it is done">
+    A job is `queued`, `running` or `done`. When it is `done`, its `outcome` is exactly the `SolveResult` or `Failure` a direct answer would have been.
+
+    `done` describes the job, not the plan: read the outcome's status before drawing any conclusion.
+  </Step>
+  <Step title="Cancel it, if needed">
+    A cancel request asks the server to stop. The job ends `done` with termination `cancelled`, and may carry the best plan found so far. Cancelling is a request: the solve has stopped only once the job is `done`.
+  </Step>
+</Steps>
+
+The time budget means the same for a job as for a direct solve; time spent queued does not count. The server keeps a job at least until its `expiresAt`. If the response to a job request is lost, the client can send the same request again with the same solve ID and gets the same job back, never a second solve. [Solve jobs](/specification/draft/server/jobs) has the rules, including who may read a job.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Call a server" icon="laptop-code" href="/develop/call-a-server">
+    Solve, poll a job and verify a result with the Python SDK
+  </Card>
+  <Card title="How a client uses an OCP server" icon="route" href="/learn/client-exchange">
+    Every message of one exchange, as sent
+  </Card>
+  <Card title="Problem Definitions and Evaluators" icon="scale-balanced" href="/learn/problem-definitions">
+    Where the numbers in a result come from
+  </Card>
+  <Card title="Specification: solve" icon="book" href="/specification/draft/server/solve">
+    The rules for results, statuses and termination
+  </Card>
+  <Card title="Specification: solve jobs" icon="book" href="/specification/draft/server/jobs">
+    Starting, following and cancelling a solve job, and who may read it
+  </Card>
+</CardGroup>

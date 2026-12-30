@@ -1,0 +1,88 @@
+---
+title: "Versioning and compatibility"
+---
+
+## Kinds of version
+
+Three kinds of version appear in messages, and only the first two decide compatibility:
+
+| Kind | Where it appears | Decides compatibility? |
+| --- | --- | --- |
+| **Protocol version** | `protocolVersion` on every message | Yes |
+| **Definition version** | `{id, version}` of a problem or a conformance suite, and an extension's `version` under its identifier | Yes |
+| **Software version** | `serverInfo`, and the implementation and solver in a result's provenance | No |
+
+The protocol version covers the message kinds, the bindings and how a request is solved. Definition versions are [SemVer](https://semver.org/); `latest` is not a version. Software versions are recorded for display, logs and reproducing a run, and a client MUST NOT decide compatibility from them.
+
+## Protocol version
+
+The protocol version is the date of the protocol's last breaking change, in the form `YYYY-MM-DD`, as [MCP's](https://modelcontextprotocol.io/specification/versioning) is. The current version is `2026-12-31`.
+
+- **A breaking change** gets a new date: a message a receiver of the earlier version would read differently, or reject, such as a new required field or a changed meaning.
+- **A compatible addition** keeps the date: an optional field, or a feature a server announces in its [capability](/specification/draft/server/capability). A client uses an addition only where the capability says the server has it.
+
+A protocol version's rules apply to every definition a server serves under it, a definition published for an earlier protocol version included: [Selection](/specification/draft/basic/selection#selected-objectives-and-constraints)'s rules for a selection, for example, supersede what an earlier definition's Evaluator answers about the same request. A definition names no protocol version, so a new one does not change it ([Assembly](/specification/draft/problem-definitions#assembly)).
+
+A server MAY support several protocol versions, and answers each request in the version the request names. A server MUST reject a request whose protocol version it does not support with `VERSION_MISMATCH`, listing in the failure's `supportedProtocolVersions` every protocol version it supports, so the client can send one of them.
+
+### Releases, previews and the draft
+
+A **release** never changes: a correction is a new version, and a version is never used twice. One that should no longer be used is withdrawn, and its tag keeps a copy.
+
+Work on the next release is the **draft**. Its messages carry the protocol version `draft`, which comes without a promise: two parties that speak it may not understand each other. A **preview** is a numbered copy of the draft, for trying a change before it is released. It also speaks `draft`. A registry MUST NOT list a server that speaks `draft`.
+
+| Piece | Version | Moves when |
+| --- | --- | --- |
+| Protocol | The date of a release that breaks a message | A message breaks |
+| Problem Definition, base, part, extension | SemVer, chosen by its author | That piece changes |
+| SDK, conformance runner | SemVer; before 1.0, one shared minor version for each protocol release | That release is made, or the software is fixed (patch) |
+
+### Release table
+
+Each row lists the versions released together. A Problem Definition is not tied to a row: it can be served under any protocol version.
+
+| Protocol | SDKs and conformance runner | Problem Definitions published with it |
+| --- | --- | --- |
+| `2026-12-31` | 0.1 | `routing.vehicles`, `scheduling.shifts` and `inventory.replenishment`, each at 0.3.0 |
+
+## Problem Definition versions
+
+A Problem Definition's version says what changed, and the [definition check](/specification/draft/problem-definitions#the-definition-check) proves it by comparing the new version with the one before. Every new version MUST be built from a [lock](/specification/draft/problem-definitions#bases-parts-and-locks), with a base and at least one part. The definition has a version, and so do its base and each of its parts; each follows these rules, and the definition's version moves at least as far as its parts' (see [Changing a definition](/specification/draft/problem-definitions#changing-a-definition)).
+
+### Published identity
+
+A working draft can be resealed before publication. Publication means recording a version in an authoritative catalog or explicitly issuing it as immutable. A preview alone makes no such commitment. Once published, each identity below MUST resolve to exactly one digest. Use the digest defined for that artifact, including canonical JSON where required.
+
+| Artifact | Identity |
+| --- | --- |
+| Definition, base or assembler | Kind, ID and exact version |
+| Part | Base ID, part kind, part ID and exact part version |
+
+A part's base range belongs to its content. Neither the enclosing definition ID nor the base version scopes its identity. Reusing the same pin across definitions is allowed. A catalog MUST reject a conflicting digest on publication or import, including concurrent publication. A comparison MUST reject a conflict in the material it sees, even across a major change of the parent. This is an identity conflict, independent of the compatibility bump. Issue a fresh version for the changed component and update its consumers' locks. Keep the old package available to verify historical results.
+
+For example, correcting the description of `time_windows` at `0.1.0` requires a fresh part such as `0.1.1`. Pin it in a new definition patch. A request may match that patch under the matching rules below. To verify a recorded result, use the exact applied version and digest it names.
+
+### Choosing the next version
+
+The versions published whole, as one package without a lock, before the first release keep their versions and digests, and servers and clients keep reading them ([Versions published whole](/specification/draft/problem-definitions#versions-published-whole)). The next version of one is built from a lock and is at least a new minor version, since assembling it from a lock adds the lock and its parts to `definition.json`.
+
+- **A patch version** (0.2.0 to 0.2.1) may update descriptive metadata or add cases the unchanged Evaluator passes. A part's new base range is a patch too when its module and declarations are unchanged and every case is answered the same under the new base, as when every part is released again for its base's new minor version before 1.0. The input and solution schemas, the rules, objectives, constraints, metrics, agreement tolerances, satisfaction thresholds and the Evaluator stay as they were; titles, descriptions, schema `examples` and `$comment`, and the top-level `source` note of a pinned case file may change. A schema `$id` change is breaking because it may change reference resolution. A case note exception requires access to both files and equality of the remaining JSON. Historical whole packages retain the stricter case digest check. Text that says what a value means is not a description: what an absent or empty field means (`whenAbsent`, `whenEmpty`), a constraint's `location` and `penalty`, and a vendor data key's `definition` change only in a minor or major version. The check refuses a patch that does more. For a definition built from a lock, it judges this on the lock and the versions it pins ([Changing a definition](/specification/draft/problem-definitions#changing-a-definition)), not by comparing the two assembled packages: each names its own version and lock digest in its Evaluator and its cases, so those files change with every version.
+- **A minor version**, from 1.0 on, only adds: optional input fields whose absence keeps every earlier number, and new objectives, constraints, metrics and issue codes. For a definition built from a lock, that is a new part pinned beside the others, or a base that adds optional input fields for parts to read: from 1.0, a lock whose base pin moves by a minor version, which the check accepts only for such a base, is a minor version of the definition. The check runs the new Evaluator on every earlier case and requires the same answer for everything the earlier version defines, so a metric the new version adds is set aside, as [buf](https://buf.build/docs/breaking/rules/) checks Protobuf changes. For a base, it accepts a minor version when the document's only change is new optional input fields, each with its field declaration, the module is unchanged, and every earlier case is answered the same: the base's module does not read the new fields, so they mean only what the parts that read them say. For any other change to a base's or a part's document or module, the same answers are not enough, since cases show only that nothing they test changed, and the check asks for a major version. Before 1.0, as [SemVer treats 0.x](https://semver.org/#spec-item-4), any minor version may break.
+- **A major version** may change anything, and is a different definition for matching.
+
+A change that alters the expected evaluation of any case, makes optional input required, or moves a rule between the rules and the selectable constraints is breaking: before 1.0 it gets a new minor version, from 1.0 a new major version.
+
+## How a server matches a version
+
+Before solving, a server MUST check the request's protocol version and its Problem Definition version, and MUST reject a request whose versions it does not serve with `VERSION_MISMATCH`. A server MUST NOT infer missing meaning from the transport connection or the conversation history.
+
+- **Which versions a server serves.** The capability's `problemDefinitions` lists every Problem Definition version the server serves, each with its digest. A server that serves several describes one at a time: a client asks for the capability of a given version, or gets the first one listed (see [Served definitions](/specification/draft/server/capability#served-definition)).
+- **The patch is ignored.** A request's Problem Definition matches a served version with the same ID, major version and minor version, whatever its patch, since a published patch changes no schema and no number. A server that serves several patches of one minor version applies the highest.
+- **The minor version is not.** A request for 1.1 is answered only by a server that lists 1.1, and is answered in 1.1's terms: its objectives, constraints and metrics. A server that serves 1.3 MAY also list 1.1 and 1.2, since from 1.0 their packages are proven to be contained in 1.3's.
+- **Results name what was applied.** Every result names the exact Problem Definition version the server applied, with its digest.
+
+An implementation MUST NOT treat two versions as compatible because they share a major or minor number, beyond these rules.
+
+## Extensions
+
+An extension's or conformance suite's `version` is matched exactly ([Extensions](/specification/draft/basic/extensions#version)).

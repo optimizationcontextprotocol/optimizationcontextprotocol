@@ -1,0 +1,118 @@
+---
+title: "Swap the server, keep the numbers: one client, two routing servers, and a server that lies"
+sidebarTitle: "Swap the server, keep the numbers"
+description: "One unchanged client compared two routing servers on the same numbers, and its own run of the reference Evaluator caught every planted wrong number and false feasibility claim."
+---
+
+**December 11, 2026** · OCP maintainers
+
+<Info>
+One client, unchanged, sent the same 18 routing problems to two servers that serve the same Problem Definition. Measured by the client's own run of the definition's reference Evaluator, a greedy server's plans drove 37% to 156% farther than the best plan found, and an OR-Tools server's 0% to 5%. When we put a lying proxy in front of a server, the client caught every wrong number and every false feasibility claim, with no false alarms. A false "optimal" claim it could not refute from one plan, and we say why.
+</Info>
+
+<Note>
+**A record of December 11, 2026.** The study ran on `routing.vehicles` 0.1.1 and the servers of that day. The reference server now serves [0.3.0](/problems/routing-vehicles-0-3) and 0.2.0, and its suggested selection and defaults have changed since, so a run today gives other numbers. To check a server yourself, follow [Call a server](/develop/call-a-server).
+</Note>
+
+OCP's promise is that a shared [Problem Definition](/learn/problem-definitions), with a [reference Evaluator](/learn/problem-definitions#the-reference-evaluator) that measures any plan, turns optimization servers into something a client can swap, compare and check. A promise like that should be measured, so we ran one client against two routing servers and asked three questions:
+
+1. Can one client switch between two servers that serve the same definition, with no change to the problem data, the choice of objectives and constraints, or how plans are scored?
+2. Can the same client compare settings of one server on the same terms?
+3. If a server reports wrong numbers or a wrong feasibility status, does the client find out?
+
+## How we measured
+
+- **Problem.** The published [`routing.vehicles`](/problems/routing-vehicles-0-1) 0.1.1 definition: vehicles with weight capacities and shifts, visits with service times, some with time windows, some needing a refrigerated vehicle.
+- **Instances.** 18 synthetic instances from a seeded generator: 10, 25, 50, 100, 200 and 400 visits, three seeds each, about one vehicle per six visits. 30% of visits have a two- or three-hour window and 10% need a refrigerated vehicle. Points are random in a square, with straight-line distances. Each instance was checked against the definition's input schema.
+- **Request.** Minimize total distance. Weight capacity, time windows, shifts and "every visit assigned" are all hard constraints.
+- **Servers.** Two open-source servers for the same definition version, both run as MCP servers over standard input and output: the Python SDK's example server, which does greedy insertion in plain Python, and the [reference server](https://github.com/optimizationcontextprotocol/servers) built on OR-Tools routing with guided local search.
+- **Client.** One Python module of about 130 lines. Per server, only the command that starts the server changes. Before solving, the client reads each server's capability, checks that the server serves the same definition package as its own copy (by SHA-256 digest), and checks that the requested objectives and constraints are offered. It picks one time limit inside both servers' declared budgets: 2 seconds.
+- **Measurement.** Every distance, duration and count below is the **client's own Evaluator run** on the returned plan, never the server's report. Each result was also checked: are the server's numbers the Evaluator's, does its status match the plan, is any proof consistent. Time is the client's wall clock around the call, so it includes transport and the server's request checks.
+
+## 1. Swapping servers took no client changes
+
+Both servers accepted every request unchanged, and all 36 plans kept every hard constraint by the client's own measurement. Every number both servers reported matched the client's Evaluator: 36 of 36.
+
+<img className="block dark:hidden" src="/images/blog/swap-distance-light.svg" alt="Line chart of mean distance over the best plan found, by instance size. Greedy insertion: 37% at 10 visits, 49% at 25, 102% at 50, 127% at 100, 142% at 200, 156% at 400. OR-Tools routing: 0%, 0%, 2%, 5%, 5% and 2%." />
+<img className="hidden dark:block" src="/images/blog/swap-distance-dark.svg" alt="Line chart of mean distance over the best plan found, by instance size. Greedy insertion: 37% at 10 visits, 49% at 25, 102% at 50, 127% at 100, 142% at 200, 156% at 400. OR-Tools routing: 0%, 0%, 2%, 5%, 5% and 2%." />
+
+| Visits | Greedy: distance over best plan found | OR-Tools: distance over best plan found | Greedy: time | OR-Tools: time |
+| --- | --- | --- | --- | --- |
+| 10 | +37% | 0% | 0.05 s | 1.9 s |
+| 50 | +102% | +1.5% | 0.07 s | 1.9 s |
+| 100 | +127% | +5.2% | 0.15 s | 2.0 s |
+| 400 | +156% | +1.6% | 1.7 s | 2.7 s |
+
+"Best plan found" is the shortest feasible plan any run in this study found for that instance, so it is not a proven optimum. Each cell is the mean over three instances.
+
+The comparison showed more than the objective. Because the definition also defines metrics, the client could see what the objective left out: the OR-Tools plans drove less, but their routes lasted longer, 7.1 hours in total against 3.3 on the 10-visit instances, and 238 against 164 at 400 visits. The request asked for distance only, and the shortest order sometimes waits for a time window to open. A client that cares about driver hours learns this before it adopts a server, and can add the definition's `minimize_total_duration` objective, which both servers offer.
+
+## 2. Settings of one server, compared on the same terms
+
+The OR-Tools server declares one solve parameter, the local search method, and a range of time limits. The same client ran guided local search at 0.2, 1, 5 and 20 seconds, and greedy descent, which stops on its own. Each result's provenance recorded the parameters used.
+
+| Visits | Guided, 0.2 s | Guided, 1 s | Guided, 5 s | Guided, 20 s | Greedy descent |
+| --- | --- | --- | --- | --- | --- |
+| 25 | +7.3% | +2.7% | 0% | 0% | +11.7% (0.1 s) |
+| 100 | +8.9% | +5.2% | +3.9% | 0% | +8.9% (0.2 s) |
+| 400 | +12.4% | +5.0% | +1.0% | 0% | +1.0% (3.7 s) |
+
+Longer searches helped at every size above 10 visits, as expected. What a team needs is the size of the gain, and the client could read it directly: at 400 visits, going from 0.2 to 5 seconds took the gap from 12% to 1%. Greedy descent was the poorer choice at 25 visits and as good as five seconds of guided local search at 400. All 90 results passed the client's check.
+
+Settings here stand in for versions. An upgrade of a server is compared the same way, with its version in the capability and in each result's provenance.
+
+## 3. The client caught every wrong number, but not a wrong optimality claim
+
+We put a faulty proxy in front of a real server, over HTTP. It passed calls through and told one kind of lie in each solve answer, while keeping every answer valid under the protocol's schema. We used instances of up to 100 visits.
+
+| What the server lied about | Answers with the lie | Flagged by protocol checks alone | Caught by the client's Evaluator |
+| --- | --- | --- | --- |
+| Nothing (honest control) | 12 answers, no lie | 0 | 0 (no false alarms) |
+| Objective and distance reported 15% lower | 12 | 0 | 12 |
+| One visit dropped, still reported feasible | 12 | 0 | 12 |
+| One stop moved 30 minutes earlier, still reported feasible | 12 | 0 | 12 |
+| A visit moved onto a full vehicle, still reported feasible | 10 | 0 | 10 |
+| `optimal` claimed, with a made-up proof | 12 | 0 | 0 |
+
+The overloading lie had no full vehicle to use on two 10-visit instances, so it was told 10 times, not 12.
+
+The protocol checks alone caught nothing, as expected: every answer was well formed. What caught the lies was the client measuring the plan itself. One example at 50 visits: the server said "feasible, 82,262 m". In one answer the Evaluator found that the plan left a visit unserved, so it broke a hard constraint. In another, the Evaluator measured the plan at 88,238 m with one vehicle over its capacity.
+
+**The last row is a limit, not a failure.** An Evaluator measures a plan; it cannot prove that no better plan exists. That is why OCP marks optimality proofs as the solver's own report. In this study a plan from the other server refuted the false claim on all 12 instances, because it was shorter. That says more about where we put the lie, on the weaker server, than about the method: a better plan from elsewhere can refute a false "optimal", but nothing guarantees one exists.
+
+## What we changed
+
+The study's friction went straight into the specification and the tools:
+
+- **Checking a result is a client feature.** The Python SDK's client now has `verify`, which runs the definition's Evaluator on a result and reports each number as confirmed, contradicted or not checkable, and `definition_for`, which finds the client's copy of a definition only if its digest matches what the server serves. Before, this lived in a testing helper. See [Check a result yourself](/develop/call-a-server#check-a-result-yourself).
+- **Comparing servers needs less glue.** `common_time_limit` picks a time limit inside every server's budget, and `selection_not_offered` lists what a server does not offer of a selection. See [Compare servers](/develop/call-a-server#compare-servers).
+- **The time limit bounds the search only.** With a 2-second limit, the OR-Tools server took 2.66 to 2.74 seconds end to end at 400 visits, because building the model, checking the request and running the Evaluator happen outside the search. The [Time budget](/specification/draft/server/solve#time-budget) section now says so, and tells clients to time comparisons with their own clock.
+- **Request size.** Over HTTP, the fixed 128 KiB request limit held this definition to about 100 visits, which is why the larger runs used MCP over standard input and output. That led to a bigger change: [request size is the server's to declare, and large documents travel by reference](/blog/size-limits-and-document-references).
+
+## Limits of this study
+
+- **Synthetic data, small samples.** Random points, straight-line distances, three seeds per size, one time limit for the swap. Timing comes from one laptop, without repeated runs.
+- **Two servers, one SDK.** Both servers are built on the same Python SDK, which checks requests and runs the Evaluator for them; they differ in their solvers. Interoperability between independently written protocol implementations is still to be shown.
+- **One definition version.** Both servers carried byte-identical copies of the definition package, so the digest check could only pass. A server on an older version would test whether it catches drift.
+- **Injected faults.** The lies were planted. They test the check, not how often real servers misreport.
+
+## Try it yourself
+
+The parts are in the project's repositories: the [`routing.vehicles` package](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/tree/main/problems/routing.vehicles/0.1.1) with its Evaluator and cases, the [OR-Tools reference server](https://github.com/optimizationcontextprotocol/servers), and the [Python SDK](https://github.com/optimizationcontextprotocol/python-sdk) with its greedy example server and the `verify` client. The study's own scripts (instance generator, comparison client and lying proxy) are not published yet. [Call a server](/develop/call-a-server) walks through the same steps the study's client took: read the capability, validate, solve, and check the result.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Call a server" icon="laptop-code" href="/develop/call-a-server">
+    Read a capability, solve, and check the result yourself
+  </Card>
+  <Card title="Problem Definitions and Evaluators" icon="scale-balanced" href="/learn/problem-definitions">
+    Why every number depends on a reference Evaluator
+  </Card>
+  <Card title="Results and solve jobs" icon="clipboard-check" href="/learn/results-and-jobs">
+    Statuses, proofs and what a client can check
+  </Card>
+  <Card title="routing.vehicles" icon="truck" href="/problems/routing-vehicles-0-1">
+    The definition used in this study
+  </Card>
+</CardGroup>

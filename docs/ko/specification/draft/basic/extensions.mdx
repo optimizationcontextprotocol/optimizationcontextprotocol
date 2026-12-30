@@ -1,0 +1,84 @@
+---
+title: "Extension"
+---
+
+Extension은 이 버전의 Core가 정의하지 않는 데이터나 작업을 더합니다. 이 페이지는 Extension이 메시지와 binding에 어떻게 나타나는지 정의합니다. Extension을 개발하는 방식은 [Extension](/ko/extensions/overview) 탭에 있습니다.
+
+Core conformance에는 어떤 Extension도 필요하지 않습니다. 클라이언트와 서버는 양쪽 모두 Extension을 쓰도록 설정된 경우에만 사용하며, 서버는 capability에 나열한 Extension만 제공합니다.
+
+Extension은 Core 메시지에 데이터를 더하거나([Extension 객체](#extension-객체)) 자체 작업을 더합니다([Extension 작업](#extension-작업)). Extension을 쓰지 않는 클라이언트에 대해 Core 메시지나 작업의 의미를 바꿔서는 안 됩니다(MUST NOT).
+
+## Extension 객체
+
+각 메시지는 `extensions`를 담을 수 있습니다(MAY). `extensions`는 Extension 식별자를 키로, Extension 객체를 값으로 갖는 객체 하나이며, 모든 메시지와 capability에서 형태가 같습니다. 식별자를 키로 쓰는 것은 MCP의 `_meta`와 Kubernetes 어노테이션이 접두사가 붙은 이름을 담는 방식과 같습니다. 키는 한 번만 나타나고, 수신자는 식별자로 Extension을 찾습니다. [HTTP binding](/ko/specification/draft/basic/bindings/http#경로)이 본문 없이 보내는 호출(get capability, get job, cancel job)은 Extension을 담지 않습니다. 이 호출의 응답에는 Extension이 있을 수 있습니다.
+
+{/* fields: Extension */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `version` | string | yes | The version of the extension's definition, matched exactly. At least 1 character. |
+| `required` | boolean | yes | If true, a receiver that does not support the extension rejects the message. |
+| `value` | any JSON value | yes | Extension-defined content. |
+{/* end fields */}
+
+```json
+{
+  "extensions": {
+    "com.example/route-colors": {
+      "version": "1.0.0",
+      "required": false,
+      "value": {"palette": "high-contrast"}
+    }
+  }
+}
+```
+
+각 키는 반드시 [식별자](#식별자)여야 합니다(MUST). JSON은 키가 반복되는 객체를 어떻게 처리할지 정하지 않습니다([RFC 8259 4절](https://www.rfc-editor.org/rfc/rfc8259#section-4)). 모든 OCP 메시지는 키를 반복할 수 없는 I-JSON이므로([메시지 형식](/ko/specification/draft/basic#메시지-형식)), `extensions`에 반복된 키가 있으면 수신자는 메시지를 `INVALID_REQUEST`로 거부합니다. 수신자가 모르는 Extension이 `required=true`로 표시되어 있으면, 풀기 전에 반드시 메시지를 `UNSUPPORTED_EXTENSION`으로 거부해야 합니다(MUST).
+
+선택 Extension은 objective, constraint, 데이터, 버전처럼 요청의 의미를 바꾸는 내용을 담아서는 안 됩니다(MUST NOT). 선택 Extension에는 표시 힌트 같은 정보를 담습니다.
+
+필수 Extension은 수신자가 메시지를 읽는 방식을 바꿀 수 있습니다. Core 필드에 평소와 다른 내용이 담긴다고 정할 수도 있습니다. 예를 들어 문서 자리에 문서를 가리키는 참조가 들어갈 수 있습니다. 이 Extension을 지원하지 않는 수신자는 Extension이 바꾸는 필드를 읽기 전에 메시지를 `UNSUPPORTED_EXTENSION`으로 거부합니다. 따라서 그런 필드를 Core의 방식으로 잘못 읽는 일은 없습니다.
+
+## Extension 작업
+
+Extension은 자체 작업을 정의할 수 있습니다(MAY). 작업마다 Extension의 문서가 메시지와, 각 binding이 작업을 전달하는 방법을 정의합니다.
+
+**메시지.** Extension 작업의 메시지는 모든 OCP 메시지처럼 `protocolVersion`을 담고, Core의 kind가 아닌 `kind`를 담습니다. Extension은 이 메시지의 JSON Schema를 공개합니다. Extension 작업이 실패하면 서버는 Core 오류 코드나 Extension이 정의한 오류 코드를 담아 Core [`Failure`](/ko/specification/draft/basic#실패)를 반환합니다.
+
+**Binding별 이름.** `{name}`은 Extension ID에서 슬래시 뒤의 부분입니다. Extension 작업은 다음 이름을 쓰므로 Core의 이름과 겹치지 않습니다.
+
+| binding | Extension 작업의 이름 |
+| --- | --- |
+| HTTP | `/v1/ext/{name}/` 아래의 경로. 예: `POST /v1/ext/playbooks/plans` |
+| MCP | `ocp_ext_{name}_{operation}` 이름의 도구. 예: `ocp_ext_playbooks_create_plan` |
+| 프로세스 내 호출 | Extension이 정하는 이름. Core 작업의 이름이어서는 안 됩니다(MUST NOT) |
+
+서버는 ID의 `{name}`이 같은 두 Extension을 지원해서는 안 됩니다(MUST NOT).
+
+**제공.** 서버는 capability에 Extension을 나열하는 동안에만 Extension의 작업을 제공하며, 클라이언트도 그때만 호출합니다([지원](#지원)). 제공하지 않는 작업을 호출하면 서버는 `NOT_FOUND`로 답합니다.
+
+## 식별자
+
+Extension의 식별자는 `extensions`에서 쓰는 키이며, 반드시 `{vendor-prefix}/{name}` 형식이어야 합니다(MUST)([`VendorId`](/specification/draft/schema#vendorid)). prefix는 `com.example/route-colors`처럼 Extension 작성자가 관리하는 도메인 이름을 거꾸로 쓴 것입니다. 이 규격과 함께 공개하는 Extension은 prefix로 `io.optimizationcontextprotocol`을 사용합니다. Extension의 단계가 바뀌거나 Core로 옮겨져도 식별자가 바뀌어서는 안 됩니다(MUST NOT).
+
+Extension뿐 아니라 OCP에서 vendor prefix가 붙는 식별자는 모두 이 형식을 씁니다. 벤더의 base, part, Problem Definition, part 종류, combined objective 형식, 검사기(checker), certificate 종류, assembler, 벤더 데이터 키, 그리고 서버 자체의 objective, constraint, metric이 여기에 속합니다. 그래서 서버 자체의 constraint `com.example/max-hours`는 나중에 같은 ID의 벤더 part가 될 수 있고, 이를 선택하던 클라이언트는 아무것도 바꾸지 않아도 됩니다. 벤더의 combined objective 형식과 certificate 종류에는 각각 이를 정의하는 Extension이 함께 있습니다. combined objective 형식의 Extension은 lock에 선언하고([combined objective](/ko/specification/draft/problem-definitions#combined-objective)), certificate 종류의 Extension은 capability에 선언합니다. capability는 certificate 종류를 `certificateKinds`에도 나열합니다([certificate 종류](/ko/specification/draft/server/capability#certificate-종류)).
+
+- **prefix**는 점으로 구분한 둘 이상의 레이블입니다. 각 레이블은 소문자, 숫자, `-`로 이루어지며, 문자로 시작하고 `-`로 끝나지 않습니다. `com.example`이나 `io.optimizationcontextprotocol`처럼 DNS 레이블([RFC 1035 2.3.1절](https://www.rfc-editor.org/rfc/rfc1035#section-2.3.1))을 거꾸로 쓴 것입니다.
+- 슬래시 뒤의 **이름**은 영문자, 숫자, `.`, `_`, `-`로 이루어지며, 영문자나 숫자로 시작하고 끝납니다. `max-hours`, `max_hours_per_week`, `maxWeeklyHours`가 그 예입니다.
+
+패턴은 `^[a-z]([a-z0-9-]*[a-z0-9])?(\.[a-z]([a-z0-9-]*[a-z0-9])?)+/[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`입니다. 슬래시가 없는 ID는 이 규격의 것입니다. 공개된 Problem Definition, base, part, 또는 Core의 combined objective 형식입니다.
+
+## 버전
+
+`version`은 Extension 정의의 버전입니다. 버전은 정확히 일치해야 하며, 의미를 바꾸는 변경에는 반드시 새 버전을 붙여야 합니다(MUST).
+
+## 지원
+
+서버는 반드시 지원하는 Extension을 capability의 `extensions`에 나열하고, 설정이 있으면 `value`에 담아야 합니다(MUST). 클라이언트는 서버가 같은 식별자와 같은 `version`으로 나열하지 않은 Extension을 요청에 사용하거나 그 작업을 호출해서는 안 됩니다(MUST NOT).
+
+## Problem Definition의 Extension
+
+base, part, lock([base, part, lock](/ko/specification/draft/problem-definitions#base-part-lock))도 각각 같은 방식의 키로 `extensions`를 담으며, 메시지와 같은 규칙을 따릅니다. `required=true`로 표시된 Extension을 모르는 도구는 해당 문서를 거부하고, 따라서 그 문서를 고정한 lock도 거부합니다. 선택 Extension은 문서의 의미를 전혀 바꾸지 않습니다. 문서의 Extension은 내용을 더할 뿐 문서에 있는 Core 필드의 의미를 바꾸지 않습니다. 그래서 Core 필드만 읽는 도구도 그 필드를 올바르게 읽습니다.
+
+## Core로 승격
+
+Extension은 이후 프로토콜 버전에서 Core로 승격될 수 있습니다([방법](/ko/extensions/overview#core로-승격)). 해당 `protocolVersion`부터는 Extension을 나열하든 하지 않든 그 동작이 Core의 일부입니다. 이전 `protocolVersion`을 쓰는 메시지는 계속 Extension을 사용합니다.

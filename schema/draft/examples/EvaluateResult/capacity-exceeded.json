@@ -1,0 +1,113 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "EvaluateResult",
+  "solveId": "deliveries-001",
+  "problemDefinition": {
+    "id": "routing.vehicles",
+    "version": "0.3.0",
+    "digest": {
+      "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+    }
+  },
+  "appliedSelection": {
+    "objectives": [
+      {
+        "id": "minimize_total_distance",
+        "weight": 1,
+        "parameters": {"scale": 1}
+      }
+    ],
+    "constraints": [
+      {
+        "id": "weight_capacity",
+        "instanceId": "weight_capacity",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      },
+      {
+        "id": "time_windows",
+        "instanceId": "time_windows",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      },
+      {
+        "id": "shifts",
+        "instanceId": "shifts",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      },
+      {
+        "id": "all_visits_assigned",
+        "instanceId": "all_visits_assigned",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      }
+    ]
+  },
+  "valid": true,
+  "combinedObjective": 20000,
+  "metrics": [
+    {
+      "id": "total_distance",
+      "unit": "m",
+      "value": 20000,
+      "reason": null
+    },
+    {"id": "total_duration", "unit": "s", "value": 4400, "reason": null},
+    {"id": "vehicles_used", "unit": "1", "value": 2, "reason": null},
+    {"id": "unassigned_visits", "unit": "1", "value": 0, "reason": null},
+    {
+      "id": "unassigned_penalty",
+      "unit": {"fromInput": "/currency"},
+      "value": 0,
+      "reason": null
+    }
+  ],
+  "constraints": [
+    {
+      "id": "weight_capacity",
+      "instanceId": "weight_capacity",
+      "unit": "kg",
+      "violation": 150,
+      "penalty": null,
+      "locations": [
+        {"path": "/solution/routes/0", "amount": 150}
+      ],
+      "reason": null
+    },
+    {
+      "id": "time_windows",
+      "instanceId": "time_windows",
+      "unit": "s",
+      "violation": 0,
+      "penalty": null,
+      "locations": [],
+      "reason": null
+    },
+    {
+      "id": "shifts",
+      "instanceId": "shifts",
+      "unit": "s",
+      "violation": 0,
+      "penalty": null,
+      "locations": [],
+      "reason": null
+    },
+    {
+      "id": "all_visits_assigned",
+      "instanceId": "all_visits_assigned",
+      "unit": "1",
+      "violation": 0,
+      "penalty": null,
+      "locations": [],
+      "reason": null
+    }
+  ],
+  "issues": [],
+  "evaluator": {"name": "routing.reference.evaluator", "version": "0.1.0"},
+  "limitations": ["Feasibility and cost evaluation; no optimality proof"]
+}

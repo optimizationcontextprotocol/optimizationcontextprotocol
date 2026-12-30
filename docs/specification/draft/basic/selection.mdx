@@ -1,0 +1,78 @@
+---
+title: "Selection"
+---
+
+A selection is the client's choice, from what a server's [capability](/specification/draft/server/capability) offers, of the objectives to optimize and the constraints to enforce. Validate, solve and evaluate carry it with the problem; [get input schema](/specification/draft/server/input-schema) takes it alone. Where objectives and constraints come from is explained in [Problem Definitions and Evaluators](/learn/problem-definitions).
+
+## The problem fields
+
+`ValidateRequest`, `SolveRequest` and `EvaluateRequest` carry the same fields for the problem. Each message lists them directly; there is no wrapper object.
+
+{/* fields: ValidateRequest SolveRequest EvaluateRequest */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"ValidateRequest"` \| `"SolveRequest"` \| `"EvaluateRequest"` | yes |  |
+| `solveId` | string | no | Chosen by the client; names this one solve. A solve ID always stands for the same request: a re-run is a new solve with a new ID. At least 1 character. |
+| `problemDefinition` | [`Reference`](/specification/draft/schema#reference) | yes | The Problem Definition, as the server's capability names it. The input follows it. |
+| `input` | [`JsonObject`](/specification/draft/schema#jsonobject) | yes | The problem's data, in the form the Problem Definition's input schema gives. |
+| `objectives` | array of [`ObjectiveSelection`](/specification/draft/schema#objectiveselection) | yes | The selected objectives, each with its weight and parameters. May be empty. |
+| `constraints` | array of [`ConstraintSelection`](/specification/draft/schema#constraintselection) | yes | The selected constraint instances, each hard or soft. |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+| `solveParameters` | [`JsonObject`](/specification/draft/schema#jsonobject) | yes | Settings for the server's search, in the form its `solveParametersSchema` gives; `{}` for none. Only in `SolveRequest` and `ValidateRequest`. |
+| `budget` | [`Budget`](/specification/draft/schema#budget) | yes | The requested upper limit on the server's search. Only in `SolveRequest` and `ValidateRequest`. |
+| `solution` | [`JsonObject`](/specification/draft/schema#jsonobject) | yes | The solution, in the form the Problem Definition's solution schema gives. Only in `EvaluateRequest`. |
+{/* end fields */}
+
+The solve ID is in [Solve IDs](/specification/draft/basic#solve-ids), `solveParameters` in [Solve parameters](/specification/draft/server/capability#solve-parameters), and `budget` in [Time budget](/specification/draft/server/solve#time-budget).
+
+## Selected objectives and constraints
+
+{/* fields: Selection */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `objectives` | array of [`ObjectiveSelection`](/specification/draft/schema#objectiveselection) | yes | Selected objectives, their weights and parameters. May be empty: the solve then only has to satisfy the constraints. |
+| `constraints` | array of [`ConstraintSelection`](/specification/draft/schema#constraintselection) | yes | Selected constraint instances, each hard or soft. |
+{/* end fields */}
+
+A selection may have no objective: the solve then has only its constraints, the hard ones to satisfy and the soft ones whose penalties it minimizes. With neither objectives nor soft instances, every feasible plan is as good as any other, and a plan's combined objective is 0, the sum of no terms. A request that only checks an input, or measures a plan's constraints, often selects none. A server whose `selectionSchema` requires at least one objective says so there.
+
+A selected objective names an objective the capability declares, with its weight in the combined objective and its `parameters` in the form of its declaration's `parametersSchema`, such as a scale that the combined objective divides the objective's value by. A server never chooses a scale or a normalization the client did not send. A client that wants objectives on comparable scales gets their values from an [evaluation](/specification/draft/server/evaluate) of a plan it has, or from a short solve, and sends them as scales.
+
+A selection chooses how its terms combine. Without ranks, the [combined objective](/specification/draft/problem-definitions#combined-objective) is the weighted sum. To have some objectives count before others, the client gives [ranks](/specification/draft/server/solve#ranked-objectives): a selected objective then also has a `rank` beside its weight, an integer from 1, where a lower rank counts first, and a `resolution`, a number of 0 or more in the objective's unit: the step its value is rounded down to before ranks are compared, 0 for none. A selection with any rank is combined `lexicographic`, a list with one item per rank used, in increasing order: ranks need not be consecutive, so ranks 10 and 20 give two items. Both forms are Core's, and every definition assembled from a lock offers both; a server lists the forms it computes in its capability's `combinedObjectiveForms`, and answers a ranked selection it does not compute with `UNSUPPORTED_SELECTION`, as the table below gives.
+
+A selected constraint is one instance of a constraint the capability declares:
+
+- `instanceId` names the instance. When it is absent, the instance ID is the constraint's `id`, so a client needs it only to select one constraint more than once, where the declaration allows `multipleInstances`, and can name all but one of those instances.
+- `hardness` is `hard` or `soft`, one of the declaration's `supportedHardness`. The client always states it.
+- `weight` is the weight of a soft instance's penalty, and every soft instance has one. Where the declaration is not `weighted`, it is the one value the selection schema accepts. A hard instance has no weight.
+- `rank`, in a ranked selection only, is the rank a soft instance's penalty counts in. A hard instance has no rank: Core's schema for a hard instance has no `rank`, so a hard instance with one is not a valid Core message, refused with `INVALID_REQUEST`, as one with a `weight` is.
+- `parameters` holds the constraint's parameters, such as a limit, in the form of the declaration's `parametersSchema`; the Problem Definition's defaults apply to what is absent. What an instance applies to, such as which nurses or which vehicles, is one of its parameters when the Problem Definition offers it.
+
+Each objective ID appears at most once in a selection, and instance IDs are unique; a request that breaks either gets the [issue](/specification/draft/basic#issues) `DUPLICATE_ID` at the second item, such as `/objectives/1` or `/constraints/3`, in its result. In a ranked selection, every selected objective has a rank and a resolution and every soft instance a rank. Each mistake has one issue and one path:
+
+| Mistake | Issue | Path |
+| --- | --- | --- |
+| A ranked selection leaves out an objective's `rank` or `resolution`, or a soft instance's `rank` | `UNSUPPORTED_SELECTION` | the item that lacks it, such as `/objectives/1` or `/constraints/2` |
+| A selection without ranks gives an objective a `resolution` | `UNSUPPORTED_SELECTION` | the field, such as `/objectives/0/resolution` |
+| A ranked selection to a server whose capability does not list `lexicographic` | `UNSUPPORTED_SELECTION` | the first `rank` in the request, such as `/objectives/0/rank` |
+| A hard instance has a `rank` | `INVALID_REQUEST`, a failure, since it breaks Core's schema | the item, such as `/constraints/0`, where a JSON Schema validator reports a member its object does not allow; a path inside it, such as `/constraints/0/rank`, matches too ([Conformance](/specification/draft/conformance#how-checks-are-judged)) |
+| An objective or constraint the capability does not offer | `UNSUPPORTED_SELECTION` | its ID, such as `/objectives/0/id` |
+
+These rules, the paths in the table, and the two steps in which [Validate](/specification/draft/server/validate#rules) checks a request are the protocol's, not a definition's. They apply to every definition a server serves under protocol version `2026-12-31`, one published for an earlier protocol version such as `scheduling.shifts` 0.2.0 included, and the server checks them before the definition's checks. Where an Evaluator written for an earlier protocol version answers such a request otherwise, as `scheduling.shifts` 0.2.0's answers a repeated objective with `UNSUPPORTED_SELECTION`, the rules here supersede its answer.
+
+Problem data, such as a cost per kilometer, belongs in the `input`, not in the selection. A server MUST NOT ignore a selection or relax a hard constraint into a weight.
+
+## Applied selection
+
+Every result that applies a selection carries it back as `appliedSelection`, with every weight and parameter actually used: a soft instance's weight is always a number, and `parameters` holds each parameter with the value applied, whether the client sent it or the Problem Definition's default filled it in.
+
+## Defaults
+
+Each kind of default has one owner:
+
+- **What an absent value means** is the Problem Definition's: an input field's `whenAbsent` or schema default, and a parameter's default. It is the same on every server. A server MUST NOT change it; its capability may only accept fewer values.
+- **The client's choices** are stated in the request: which objectives and constraints, each constraint's hardness, a soft instance's weight, and, under `lexicographic`, each rank and resolution. A server MUST NOT fill one in. A missing `instanceId`, which is the constraint's `id`, is the one default this specification states.
+- **How the server searches** is the server's: its solve parameters' defaults are in its capability, and the result's `provenance` reports the values used.
+
+A server MUST NOT fill in anything else on its own, such as a constraint the client did not select, a scale, a larger time budget or an input value; whatever is not selected is off. The applied selection in a result shows every value applied; a parameter default the parameters schema gives is written out. A parameter whose absence the Problem Definition describes in words, such as "every product", stays absent: its meaning is the definition's `whenAbsent`, the same on every server. The capability's `suggestedSelection` is a selection a client can copy and send, never one the server fills in from.

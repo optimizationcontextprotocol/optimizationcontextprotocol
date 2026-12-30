@@ -1,0 +1,265 @@
+---
+title: "개요"
+---
+
+기본 프로토콜은 모든 OCP 메시지에 공통인 것을 정의합니다. 요청, 결과, 실패, 메시지 형식, JSON Schema 사용 방법, solve ID가 여기에 속합니다.
+
+## 메시지
+
+모든 교환은 클라이언트가 서버를 호출하는 것입니다. 요청 메시지 하나에 메시지 하나로 답하며, 답은 요청한 결과이거나 `Failure`입니다. MCP처럼 요청은 작업 이름에 `Request`를, 답은 `Result`를 붙여 부릅니다. 메시지는 JSON 객체이며, 호출을 전달하는 방법은 [binding](/ko/specification/draft/basic/bindings)이 정의합니다. 이 페이지의 예시는 [클라이언트가 OCP 서버를 사용하는 방법](/ko/learn/client-exchange)과 마찬가지로 [`routing.vehicles`](/ko/problems/routing-vehicles-0-3) 서버의 것입니다.
+
+### 작업별 메시지
+
+각 작업의 메시지는 해당 작업의 페이지에서 정의합니다. [스키마 참조](/specification/draft/schema)에는 모든 메시지가 한곳에 모여 있습니다.
+
+| 작업 | 클라이언트가 보내는 것 | 서버가 반환하는 것 |
+| --- | --- | --- |
+| [get capability](/ko/specification/draft/server/capability) | `GetCapabilityRequest` | [`GetCapabilityResult`](/ko/specification/draft/server/capability#getcapabilityresult) 또는 `Failure` |
+| [get input schema](/ko/specification/draft/server/input-schema) | [`GetInputSchemaRequest`](/ko/specification/draft/server/input-schema#getinputschemarequest) | [`GetInputSchemaResult`](/ko/specification/draft/server/input-schema#getinputschemaresult) 또는 `Failure` |
+| [validate](/ko/specification/draft/server/validate) | [`ValidateRequest`](/ko/specification/draft/basic/selection#문제-필드) | [`ValidateResult`](/ko/specification/draft/server/validate#validateresult) 또는 [`Failure`](/ko/specification/draft/basic#실패) |
+| [solve](/ko/specification/draft/server/solve) | [`SolveRequest`](/ko/specification/draft/basic/selection#문제-필드) | [`SolveResult`](/ko/specification/draft/server/solve#solveresult) 또는 `Failure` |
+| [start solve job](/ko/specification/draft/server/jobs#solve-job-시작) | [`SolveRequest`](/ko/specification/draft/basic/selection#문제-필드) | [`SolveJob`](/ko/specification/draft/server/jobs#solvejob), 또는 `SolveResult`나 `Failure` |
+| [get job](/ko/specification/draft/server/jobs#job-조회) | [`GetJobRequest`](/ko/specification/draft/server/jobs#getjobrequest와-canceljobrequest) | `SolveJob` 또는 `Failure` |
+| [cancel job](/ko/specification/draft/server/jobs#job-취소) | [`CancelJobRequest`](/ko/specification/draft/server/jobs#getjobrequest와-canceljobrequest) | `SolveJob` 또는 `Failure` |
+| [evaluate](/ko/specification/draft/server/evaluate) | [`EvaluateRequest`](/ko/specification/draft/basic/selection#문제-필드) | [`EvaluateResult`](/ko/specification/draft/server/evaluate#evaluateresult) 또는 `Failure` |
+
+충족할 수 없는 모든 요청에 대한 답인 [`Failure`](#실패)는 아래에서 정의합니다. conformance suite는 메시지를 하나 더 만듭니다. 구현에 대한 보고서인 [`Conformance`](/ko/specification/draft/conformance#conformance)입니다.
+
+### 요청
+
+[요청](/specification/draft/schema#messages)은 서버에 작업 하나를 맡깁니다.
+
+```typescript
+{
+  protocolVersion: "2026-12-31";
+  kind: string;                 // 메시지 타입, 예: "SolveRequest"
+  solveId?: string;             // 클라이언트가 정하는 solve. validate와 solve에는 필수, evaluate에는 선택 사항
+  problemDefinition?: { id: string; version: string };
+  // ...작업 고유의 필드
+  extensions?: { [id: string]: Extension };  // Extension 식별자가 키
+}
+```
+
+- 요청에는 반드시 `protocolVersion`과 `kind`가 있어야 하며(MUST), `kind`는 반드시 해당 작업이 받는 것이어야 합니다(MUST).
+- validate, solve, evaluate는 문제를 메시지에 직접 담습니다. `problemDefinition`, `input`, `objectives`, `constraints`입니다([문제 필드](/ko/specification/draft/basic/selection#문제-필드) 참고). 감싸는 객체는 없습니다.
+- 이 세 작업은 대상이 되는 solve 하나를 가리키는 `solveId`를 담습니다. 값은 클라이언트가 정합니다([Solve ID](#solve-id) 참고).
+- 요청은 의미를 정하는 모든 것을 담습니다. 서버는 연결, 이전 호출, 자신의 설정을 보고 빈 곳을 채우지 않습니다([기본값](/ko/specification/draft/basic/selection#기본값) 참고).
+
+**예시.** 클라이언트가 서버의 권장 selection에 필요한 입력을 묻습니다.
+
+{/* include: GetInputSchemaRequest/suggested-selection */}
+```json GetInputSchemaRequest
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "GetInputSchemaRequest",
+  "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+  "objectives": [
+    {"id": "minimize_total_distance", "weight": 1}
+  ],
+  "constraints": [
+    {"id": "weight_capacity", "hardness": "hard"},
+    {"id": "time_windows", "hardness": "hard"},
+    {"id": "shifts", "hardness": "hard"},
+    {"id": "all_visits_assigned", "hardness": "hard"}
+  ]
+}
+```
+{/* end include */}
+
+### 결과
+
+결과는 서버가 수행할 수 있었던 요청에 대한 답입니다.
+
+```typescript
+{
+  protocolVersion: "2026-12-31";
+  kind: string;                 // 요청의 작업 이름에 "Result"를 붙인 것, 또는 "SolveJob"
+  solveId?: string;             // 요청에 있으면 요청의 것
+  problemDefinition?: { id: string; version: string; digest: { sha256: string } };
+  // ...작업 고유의 필드
+  extensions?: { [id: string]: Extension };  // Extension 식별자가 키
+}
+```
+
+- 결과는 반드시 요청과 같은 `solveId`를 담아야 합니다(MUST). 요청에 `problemDefinition`이 있으면 서버가 적용한 정확한 버전과 그 digest를([버전 관리](/ko/specification/draft/basic/versioning#problem-definition-버전)), selection이 적용되는 경우에는 서버가 적용한 selection을 모든 기본값을 채워 함께 담아야 합니다(MUST).
+- 서버는 요청을 변경해서는 안 됩니다(MUST NOT). 클라이언트는 반드시 결과를 자신이 보낸 요청과 대조해야 합니다(MUST).
+- 결과는 내용이 무엇이든 문제에 대한 답입니다. solution을 찾지 못한 solve, 입력이나 selection에 issue가 있는 요청, 규칙을 어긴 클라이언트의 계획은 모두 실패가 아니라 결과입니다. 반면 서버 자신의 solver가 규칙을 어긴 계획을 내놓은 것은 서버의 결함이며, `EXECUTION_ERROR`인 `Failure`입니다.
+
+**예시.** 서버가 요청을 검사했고 유효하다고 판단했습니다.
+
+{/* include: ValidateResult/valid-request */}
+```json ValidateResult
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "ValidateResult",
+  "solveId": "deliveries-001",
+  "valid": true,
+  "issues": []
+}
+```
+{/* end include */}
+
+### 실패
+
+호출 자체가 성공하지 못하면 결과 대신 `Failure`를 반환합니다.
+
+```typescript
+{
+  protocolVersion: "2026-12-31";
+  kind: "Failure";
+  solveId: string | null;       // 요청의 것. 요청에 없거나 서버가 읽지 못했으면 null
+  error: {
+    code: string;               // 아래 오류 코드 중 하나
+    message: string;
+    retryable: boolean;
+    issues: { code: string; path: string; message: string; rule?: string }[];
+    supportedProtocolVersions?: string[];  // 서버가 지원하지 않는 프로토콜 버전일 때
+  };
+  extensions?: { [id: string]: Extension };  // Extension 식별자가 키
+}
+```
+
+- `Failure`는 문제에 대한 답이 아닙니다. solution을 찾지 못한 solve는 상태가 `unknown`이나 `infeasible`인 `SolveResult`를 반환하고, 시간 예산을 다 쓴 solve는 termination이 `time_limit`인 `SolveResult`를 반환합니다.
+- 요청의 입력, selection, solution에 문제가 있어도 결코 `Failure`가 아닙니다. 모든 작업은 이를 자기 결과 안의 issue로, 같은 형식으로 보고합니다. `GetInputSchemaResult`, `ValidateResult`, `EvaluateResult`에서는 `valid: false`로, `SolveResult`에서는 termination `invalid_request`로 나타냅니다. 클라이언트는 문제를 고쳐 다시 보냅니다.
+- `Failure`는 호출에 답할 수 없었다는 뜻입니다. 유효한 OCP가 아니거나, 호출자에게 권한이 없거나, 작업·job·버전을 알 수 없거나, 한도를 넘었거나, 서버가 실패한 경우입니다. 클라이언트는 호출을 고치거나 재시도합니다.
+- `solveId`는 항상 있습니다. 값은 요청의 solve ID입니다. 요청에 solve ID가 없거나(get capability, get input schema, get job, cancel job) 서버가 요청에서 읽지 못했으면 null입니다. binding의 크기 제한을 넘어 서버가 읽지 않는 본문, JSON이 아닌 본문, 유효한 `solveId`가 없는 메시지가 읽지 못하는 경우입니다. binding이 각 답을 호출과 짝지어 주므로, 클라이언트는 `solveId`가 null인 `Failure`를 자기 호출에 대한 답으로 받아들이고, `solveId`가 다른 문자열인 `Failure`는 거부합니다.
+
+#### 오류 코드
+
+`error.code`는 무엇이 잘못되었는지를 나타냅니다. 서버는 반드시 아래에서 상황에 맞는 코드를 사용해야 합니다(MUST). 여러 코드가 맞으면 표에서 가장 앞에 있는 코드를 보고하는 것을 권장합니다(SHOULD). 표는 요청을 검사하는 순서를 따르되, 지원하지 않는 `protocolVersion`은 Core 스키마보다 먼저 검사합니다. 코드는 [gRPC](https://grpc.io/docs/guides/status-codes/)와 Google API([AIP-193](https://google.aip.dev/193))의 표준 상태 코드를 따릅니다.
+
+| 코드 | 의미 | 보통의 `retryable` | gRPC |
+| --- | --- | --- | --- |
+| `INVALID_REQUEST` | 유효한 OCP 호출이 아닙니다. JSON이 아니거나, [메시지 형식](#메시지-형식)을 어기거나, Core 스키마 검사에 실패하거나, 작업에 맞지 않는 kind입니다. | false | `INVALID_ARGUMENT` |
+| `UNAUTHENTICATED` | binding이 호출자를 식별하지 못했습니다. | false | `UNAUTHENTICATED` |
+| `FORBIDDEN` | 호출자는 식별되었지만 이 호출을 할 권한이 없습니다. | false | `PERMISSION_DENIED` |
+| `NOT_FOUND` | 작업이나 [solve job](/ko/specification/draft/server/jobs)이 이 호출자에게 존재하지 않습니다. 제공하지 않거나, 보관하고 있지 않거나, 다른 호출자를 위해 보관하는 것입니다. | false | `NOT_FOUND` |
+| `VERSION_MISMATCH` | 서버가 메시지의 `protocolVersion`(Core 스키마보다 먼저 검사)이나 요청의 Problem Definition 버전을 지원하지 않습니다([버전 관리](/ko/specification/draft/basic/versioning)). 프로토콜 버전이 문제이면 `supportedProtocolVersions`에 서버가 지원하는 모든 버전을 나열합니다. | false | `FAILED_PRECONDITION` |
+| `UNSUPPORTED_EXTENSION` | 메시지가 필수로 요구하는 [Extension](/ko/specification/draft/basic/extensions)을 서버가 해당 버전으로 지원하지 않습니다. | false | `FAILED_PRECONDITION` |
+| `SOLVE_ID_CONFLICT` | [solve ID](#solve-id)가 이미 같은 작업의 다른 요청에 사용되었습니다. | false | `ALREADY_EXISTS` |
+| `LIMIT_EXCEEDED` | 서버가 밝힌 한도를 벗어납니다. [`sizeLimits`](/ko/specification/draft/server/capability#크기-제한), [`jobs`](/ko/specification/draft/server/capability#job-지원) 정책, 호출 빈도가 여기에 속합니다. issue가 어떤 한도인지 밝힙니다. | 시간에 따른 한도이면 true, 호출 자체에 대한 한도이면 false | `RESOURCE_EXHAUSTED` |
+| `DEADLINE_EXCEEDED` | 클라이언트나 binding이 정한 호출 자체의 기한이 답하기 전에 지났습니다. 탐색의 [시간 예산](/ko/specification/draft/server/solve#시간-예산)을 다 쓴 것은 이 오류가 아닙니다. | true | `DEADLINE_EXCEEDED` |
+| `EXECUTION_ERROR` | 풀거나 평가하는 중에 서버나 solver가 실패했습니다. | 결함에 따라 다름 | `INTERNAL` |
+
+[Extension](/ko/specification/draft/basic/extensions)은 자신을 사용하는 호출에서 위의 어느 코드에도 맞지 않는 상황이 있으면 코드를 더 정의할 수 있습니다(MAY). 문서를 참조로 보내는 Extension의 `DOCUMENT_UNAVAILABLE`이 그 예입니다. 각 코드에 대응하는 HTTP 상태는 [HTTP binding](/ko/specification/draft/basic/bindings/http)에 있습니다.
+
+<AccordionGroup>
+<Accordion title="Failure가 아니라 issue: 같은 constraint를 두 번 선택">
+요청이 instance ID 없이 `weight_capacity`를 두 번 선택하므로, 두 instance의 ID가 모두 `weight_capacity`입니다. 서버는 termination이 `invalid_request`인 `SolveResult`로 답하며, 다음 issue를 담습니다.
+
+{/* include: SolveResult/duplicate-instance-id#/issues */}
+```json SolveResult#/issues
+[
+  {
+    "code": "DUPLICATE_ID",
+    "path": "/constraints/1",
+    "message": "Instance ID weight_capacity is already used by /constraints/0"
+  }
+]
+```
+{/* end include */}
+</Accordion>
+<Accordion title="Failure가 아니라 issue: 서버의 최댓값보다 긴 시간 제한">
+요청은 60,000ms를 요구하지만 서버의 capability는 최대 5,000ms를 받습니다. 서버는 더 짧은 제한으로 풀지 않고, termination이 `invalid_request`인 `SolveResult`로 답합니다.
+
+{/* include: SolveResult/time-limit-over-budget#/issues */}
+```json SolveResult#/issues
+[
+  {
+    "code": "UNSUPPORTED_SELECTION",
+    "path": "/budget/timeLimitMs",
+    "message": "60000 ms is above this server's maximum of 5000 ms"
+  }
+]
+```
+{/* end include */}
+</Accordion>
+<Accordion title="LIMIT_EXCEEDED: 서버가 받는 것보다 큰 요청">
+요청 본문은 20MiB이고, 서버의 capability는 `sizeLimits.http.maxRequestBytes`를 16MiB로 선언합니다. 서버는 본문을 읽지 않으므로 `solveId`는 null이고, issue가 어떤 한도인지 밝힙니다.
+
+{/* include: Failure/request-over-size-limit */}
+```json Failure
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Failure",
+  "solveId": null,
+  "error": {
+    "code": "LIMIT_EXCEEDED",
+    "message": "The request is larger than this server accepts over HTTP",
+    "retryable": false,
+    "issues": [
+      {
+        "code": "LIMIT_EXCEEDED",
+        "path": "",
+        "message": "The request body is 20971520 bytes; this server accepts at most 16777216 bytes over HTTP (sizeLimits.http.maxRequestBytes)"
+      }
+    ]
+  }
+}
+```
+{/* end include */}
+</Accordion>
+</AccordionGroup>
+
+#### Issue
+
+`issues`는 세부 내용을 알려 줍니다. 각 issue에는 `code`, `path`, `message`가 있습니다. `path`는 문제가 된 필드를 요청 안에서 가리키는 JSON Pointer입니다. Problem Definition의 규칙을 어긴 경우에는 규칙의 ID가 `rule`에 있습니다. Core는 어느 문제에서나 쓸 수 있는 다음 issue 코드를 정의합니다.
+
+- `INVALID_DATA`: 입력이나 solution이 스키마의 형태를 따르지 않습니다.
+- `UNSUPPORTED_SELECTION`: selection, solve 매개변수, 시간 예산이 서버의 [capability](/ko/specification/draft/server/capability)가 받는 것이 아닙니다. 서버가 제공하지 않는 objective, 스키마를 벗어난 매개변수 값, `budget` 범위를 벗어난 시간 제한(`/budget/timeLimitMs`에 보고)이 그 예입니다.
+- `UNKNOWN_REFERENCE`: 값이 입력에 없는 것을 가리킵니다. 거리 행렬에 없는 방문지가 그 예입니다.
+- `MISSING_REQUIRED_DATA`: selection에 필요한 데이터가 입력에 없습니다.
+- `DUPLICATE_ID`: 입력이나 selection에서 서로 달라야 하는 두 항목의 ID가 같습니다. selection에서는 한 objective를 두 번 선택하거나 두 constraint instance의 ID가 같은 경우입니다.
+- `RULE_BROKEN`: solution이 `rule`에 적힌 [규칙](/ko/specification/draft/problem-definitions#규칙)을 어깁니다.
+
+Problem Definition은 코드를 더 정의할 수 있습니다(MAY). 정사각형이 아닌 거리 행렬에 대해 경로 문제가 정의하는 코드가 그 예입니다.
+
+#### 실패 처리
+
+클라이언트는 모르는 오류 코드가 담긴 `Failure`도 반드시 받아들이고 실패로 처리해야 합니다(MUST). `retryable`은 같은 호출을 다시 보내면 성공할 가능성이 있는지를 나타냅니다. 클라이언트는 `retryable`을 무조건 다시 실행하라거나 다른 서버로 바꾸라는 지시로 취급해서는 안 됩니다(MUST NOT). [solve job](/ko/specification/draft/server/jobs#반복된-job-요청) 요청은 다시 보내도 안전하지만, 바로 응답하는 solve를 다시 보내면 solve가 하나 더 시작됩니다.
+
+`Failure`의 message는 내부 비밀 정보나 traceback을 노출해서는 안 됩니다(MUST NOT).
+
+## 메시지 형식
+
+메시지는 JSON입니다. 모든 메시지에는 반드시 `protocolVersion`과 `kind`가 있어야 합니다(MUST). `kind`는 `SolveRequest`처럼 메시지의 타입 이름입니다.
+
+Core 필드 이름은 camelCase, 오류 코드는 UPPER_SNAKE_CASE를 씁니다. `input`, `solution`, `parameters` 안의 필드 이름은 Problem Definition이, `solveParameters` 안의 필드 이름은 서버가 정합니다.
+
+모든 OCP 메시지는 I-JSON 메시지입니다([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493)). 수신자는 다음에 해당하는 메시지를 반드시 `INVALID_REQUEST`로 거부해야 합니다(MUST).
+
+- UTF-8이 아니거나, 문자열이나 멤버 이름에 서로게이트 코드 포인트(`\ud800` 같은 이스케이프로만 쓸 수 있음) 또는 비문자(noncharacter)가 있는 메시지(RFC 7493, 2.1절)
+- `extensions`와 문제의 `input`을 포함해 메시지 어디에서든, 한 객체 안에 같은 멤버 이름이 반복되는 메시지
+- `1e400`처럼 가장 가까운 IEEE 754 double이 무한대인 수가 있는 메시지
+- `9007199254740993`처럼 절댓값이 `2^53-1`을 넘는 정수가 있는 메시지. 여기서 정수는 소수부와 지수 없이 쓴 수이며, 이보다 큰 정수는 일부 언어에서 정밀도가 손실됩니다.
+- NaN, Infinity, 그 밖의 JSON이 아닌 값이 있거나, Core가 정의하지 않은 필드가 있는 메시지
+
+이 규칙은 모든 binding에 적용됩니다. 수신자는 메시지의 텍스트에 이 규칙을 적용합니다. 전송 라이브러리가 메시지를 먼저 파싱해 넘겨주면 큰 정수나 반복된 멤버 이름이 사라질 수 있습니다. 그런 서버는 이를 보존하는 파서로 텍스트를 직접 읽습니다.
+
+그 밖의 모든 수는 표준 JSON 파서와 같이 십진수 값에 가장 가까운 IEEE 754 double로 읽으며, 거부하지 않습니다. `0.1`, `1e300`, `9007199254740993.0`은 받아들이고, `3.141592653589793238462643383279`는 `3.141592653589793`으로, `1e-400`은 `0`으로 읽습니다. 송신자는 절댓값이 `2^53-1`을 넘는 정수를 보내서는 안 됩니다(MUST NOT). 또한 RFC 7493 2.2절의 권고대로, double이 담을 수 있는 유효 숫자 17자리보다 많은 자릿수로 수를 쓰지 않는 것을 권장합니다(SHOULD NOT). 그래서 모든 수신자는 메시지에서 같은 값을 읽으며, [fingerprint](/ko/specification/draft/server/solve#provenance)처럼 메시지의 일부로 계산한 digest는 어디에서 계산해도 같습니다. 소수의 일치 허용 오차와 반올림은 Problem Definition이 정합니다.
+
+Core 검증을 통과했다고 해서 Problem Definition의 검사를 통과했거나 문제를 푼 것은 아닙니다.
+
+## JSON Schema 사용
+
+Core 스키마는 [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core)로 작성합니다. [Problem Definition](/ko/specification/draft/problem-definitions)도 입력 스키마와 solution 스키마를 같은 dialect로 공개합니다. `format`은 주석(annotation)에 그치지 않고 실제로 검사합니다(assertion). `date-time`은 윤초를 포함한 RFC 3339 date-time이며, 이에 맞지 않는 값은 스키마를 어긴 것입니다. [Evaluator](/ko/learn/problem-definitions#참조-evaluator)는 스키마가 받아들이는 모든 값을 읽습니다.
+
+메시지는 스키마가 아니라 `problemDefinition {id, version}`으로 Problem Definition을 가리킵니다. Problem Definition 버전 하나에는 입력 스키마와 solution 스키마가 정확히 하나씩 있습니다. 서버는 이 스키마를 Problem Definition의 digest, lock과 함께 capability에서 제공합니다. 따라서 클라이언트는 프로토콜 버전의 Core 스키마 말고는 아무것도 설치하지 않고 스키마를 읽을 수 있습니다. Problem Definition의 스키마는 Core 스키마를 `$id`로 참조합니다([서버가 제공하는 Problem Definition](/ko/specification/draft/server/capability#서버가-제공하는-problem-definition) 참고). 수신자는 메시지 안의 URL을 따라 스키마를 내려받아서는 안 됩니다(MUST NOT).
+
+각 스키마의 `$id`는 식별자이지 가져올 위치가 아닙니다. Core는 서버가 URI를 가져오게 하지 않습니다. 이 규격과 함께 공개된 Problem Definition의 스키마 이름은 `https://optimizationcontextprotocol.io/problems/{id}/{version}/{input|solution}.json` 형식이며, Core 스키마는 `https://optimizationcontextprotocol.io/schemas/draft/core.json`입니다. capability 자체의 `selectionSchema`와 `solveParametersSchema`, 그리고 `GetInputSchemaResult`의 `inputSchema`는 외부 참조 없이 그 자체로 완결됩니다.
+
+## 문서 참조
+
+Core는 모든 문서를 각 서버의 [크기 제한](/ko/specification/draft/server/capability#크기-제한) 안에서 메시지에 직접 담아 보냅니다. binding이 전달할 수 있는 것보다 큰 문제를 참조로 전달하는 방법은 Extension이 정할 수 있습니다. 예를 들어 요청의 입력이나 평가할 계획을 크기와 SHA-256으로 고정한 참조로 보내고, solve는 solution도 같은 방식으로 돌려 달라고 요청할 수 있습니다.
+
+## Solve ID
+
+클라이언트는 solve마다 `solveId`를 정합니다. solve는 입력, selection, solve 매개변수, budget을 갖춘 문제 하나를 한 번 푸는 것입니다. solve ID는 요청이 어디로 전달되든 같은 요청을 가리킵니다. 검증, solve, [solve job](/ko/specification/draft/server/jobs), 해당 solve의 평가가 모두 같은 solve ID를 담으며, 결과의 provenance도 마찬가지입니다. solve ID는 인증 수단도, 입력의 해시도 아닙니다.
+
+- 클라이언트는 하나의 solve ID로 서로 다른 두 요청을 풀어서는 안 됩니다(MUST NOT). 같은 문제를 다시 실행하는 것은 새 solve이며 새 solve ID를 씁니다. 무작위 UUID([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562))가 좋은 선택입니다.
+- 같은 작업의 두 요청은 JSON 값이 같으면 같은 요청입니다. 객체 멤버의 순서는 상관없습니다. solve와 그 solution의 평가처럼 같은 solve ID를 쓰는 서로 다른 작업의 요청은 같은 solve에 관한 것이며, 결코 충돌하지 않습니다.
+- solve ID가 같은 작업의 다른 요청에 다시 쓰인 것을 발견한 서버는 반드시 호출을 `SOLVE_ID_CONFLICT`로 거부해야 합니다(MUST). solve job을 보관하는 서버는 보관 중인 모든 solve에 대해 이를 발견합니다([반복된 job 요청](/ko/specification/draft/server/jobs#반복된-job-요청) 참고). 다른 서버는 solve ID를 기억할 필요가 없습니다.
+
+결과의 provenance에 있는 solve ID는 응답의 solve ID와 마찬가지로 반드시 요청의 것과 일치해야 합니다(MUST)([결과](#결과) 참고). binding은 이미 각 응답을 호출과 짝지어 줍니다. solve ID는 결과를 저장하거나, 다른 곳에 넘기거나, 나중에 job에서 받아 올 때도 결과를 요청과 이어 줍니다.
+
+메시지 자체에는 digest가 없습니다. 두 요청은 JSON 값으로 비교합니다.

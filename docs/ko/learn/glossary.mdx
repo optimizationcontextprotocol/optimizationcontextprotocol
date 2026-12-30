@@ -1,0 +1,79 @@
+---
+title: "용어집"
+description: "OCP에서 고유한 뜻으로 쓰는 용어를 한두 문장으로 설명합니다."
+---
+
+용어마다 OCP에서 쓰는 뜻을 설명하고, 정의한 페이지를 연결했습니다. 한국어 문서에서도 용어는 영어로 씁니다. 문서, 스키마, 코드에서 같은 단어를 볼 수 있도록 하기 위해서입니다. 이 페이지와 [규격](/ko/specification/draft/index)이 다르면 규격을 따릅니다.
+
+## 계획을 요청할 때
+
+| 용어 | 뜻 |
+| --- | --- |
+| **Client** (클라이언트) | 요청을 보내는 프로그램. 애플리케이션이나 그 안의 SDK입니다. |
+| **Server** (서버) | OCP 요청에 답하는 프로그램. 안에서 어떤 solver를 써도 됩니다. |
+| **Solver** | 서버 안에서 계획을 찾는 것. 최적화 라이브러리나 휴리스틱이며, OCP에는 보이지 않습니다. |
+| **Capability** | 서버가 제공한다고 밝히는 내용. Problem Definition, objective, constraint, 한도, Extension이 들어 있습니다. [capability 조회](/ko/specification/draft/server/capability)를 참고하십시오. |
+| **Input** (입력) | 문제 하나의 데이터. 예를 들면 오늘의 방문지와 차량이며, 형식은 definition의 스키마가 정합니다. |
+| **Selection** | 요청이 고른 objective와 constraint, 그리고 그 가중치와 parameter. [Selection](/ko/specification/draft/basic/selection)을 참고하십시오. |
+| **Instance** | selection에서 constraint 하나를 한 번 사용한 것. 같은 constraint를 parameter만 바꿔 두 번 고를 수 있으므로 각각 `instanceId`가 있습니다. "문제 instance"라고 하면 입력 하나를 뜻합니다. |
+| **Hard, soft** | hard constraint를 어긴 계획은 feasible이 아닙니다. soft constraint를 어기면 대신 penalty가 붙습니다. |
+| **Weight** (가중치), **scale** | 가중치는 objective가 얼마나 중요한지를 나타냅니다. scale은 1로 셀 양입니다. 미터 단위 거리에 `scale` 1000을 쓰면 킬로미터로 셉니다. |
+| **Penalty** | soft constraint를 어겼을 때 가중치를 곱해 combined objective에 더하는 값. definition이 따로 정하지 않으면 violation과 같습니다. |
+| **Rank** | 한 objective를 다른 objective보다 엄격하게 앞세울 때 비교하는 순서입니다. |
+| **Budget** | 요청이 서버의 탐색에 주는 시간 제한입니다. |
+| **Solve job** | 호출이 끝난 뒤에도 계속 실행되는 solve. 클라이언트가 나중에 결과를 물어봅니다. |
+
+## 결과를 읽을 때
+
+| 용어 | 뜻 |
+| --- | --- |
+| **Solution** | 계획을 definition의 스키마 형식으로 쓴 것. 일상적인 말로는 "계획"이라고 합니다. |
+| **Metric** | 단위가 있는 측정값. 예를 들면 미터 단위의 `total_distance`입니다. |
+| **Objective** | 서버가 가능한 한 작게 또는 크게 만들어야 하는 metric입니다. |
+| **Violation** (위반량) | 계획이 constraint를 어긴 정도. constraint의 단위로 나타냅니다. |
+| **Combined objective** | 고른 objective와 penalty를 합친 값 하나(rank가 있으면 rank마다 하나)입니다. |
+| **Status** | 서버가 찾은 결과. `optimal`, `feasible`, `infeasible`, `unknown` 중 하나입니다. [결과와 solve job](/ko/learn/results-and-jobs)을 참고하십시오. |
+| **Termination** | 탐색이 멈춘 이유. `completed`나 `time_limit` 등이 있습니다. 계획이 얼마나 좋은지는 나타내지 않으며, 그것은 status가 나타냅니다. |
+| **Applied selection** | 서버가 실제로 적용한 selection. 모든 가중치와 parameter가 적혀 있습니다. |
+| **Proof, certificate** | `optimal` 같은 주장의 근거. certificate는 별도의 프로그램으로 검사할 수 있는 proof입니다. |
+| **Provenance** | 결과를 만든 소프트웨어, 버전, parameter, 시간의 기록입니다. |
+| **Issue** | 요청의 문제나 selection에서 잘못된 점 하나. 코드와 위치가 함께 나옵니다. |
+| **Failure** | 처리하지 못한 호출에 대한 답. 오류 코드가 들어 있습니다. |
+
+## SDK로 서버를 만들 때
+
+| 용어 | 뜻 |
+| --- | --- |
+| **Offer** | 서버가 지원하는 내용을 코드로 적은 것. SDK가 이를 capability로 만듭니다. [서버 만들기](/ko/develop/build-server)를 참고하십시오. |
+| **Proposal** | solver가 돌려주는 것. 계획, 멈춘 이유, 그리고 계획이 최적이거나 가능한 계획이 없다는 주장이 있으면 그 주장이 들어갑니다. SDK가 계획을 측정하고 status를 정합니다. |
+
+## 문제를 정의할 때
+
+| 용어 | 뜻 |
+| --- | --- |
+| **Problem Definition** | 한 종류의 문제가 무엇을 뜻하는지 ID와 버전을 붙여 공개한 것. 줄여서 definition이라고 합니다. [Problem Definition](/ko/learn/problem-definitions)을 참고하십시오. |
+| **Evaluator** | definition에 들어 있는, 계획을 측정하는 프로그램. 이 프로그램이 낸 수치가 기준입니다. |
+| **View** | base의 모듈이 part가 측정할 수 있도록 준비한 입력과 계획입니다. |
+| **Case** | 입력, selection, 계획과 함께 Evaluator가 내야 하는 답을 적은 것입니다. |
+| **Rule** (규칙) | 출력이 solution으로 인정받기 위한 조건. constraint와 달리 다른 것과 맞바꿀 수 없습니다. |
+| **Base** | definition에서 part가 전제로 삼는 부분. 입력, solution, 규칙, 공통 metric을 정합니다. |
+| **Part** | objective 하나나 constraint 하나. 자기 버전이 있으며 특정 base에 맞춰 작성합니다. |
+| **Lock** | definition 버전 하나를 이루는 base와 part를 정확한 버전과 digest로 적은 파일입니다. |
+| **Assembler** | lock을 읽어 definition 패키지를 만드는 프로그램입니다. |
+| **Package** (패키지) | 서버와 클라이언트가 복사하는 폴더. `definition.json`, Evaluator, case, lock이 들어 있습니다. |
+| **Base definition** | 이 규격과 함께 공개한, 그 위에 더 만들어 쓰도록 한 definition. definition을 이루는 한 부분인 base와는 다릅니다. |
+| **Vendor prefix** | ID의 주인을 나타내는 앞부분. 예를 들면 `com.example/`입니다. |
+
+## 검사와 버전
+
+| 용어 | 뜻 |
+| --- | --- |
+| **Digest** | 내용을 정확히 식별하는 SHA-256. digest가 같으면 내용이 같습니다. |
+| **Fingerprint** | 요청한 내용의 digest. 두 결과가 같은 질문에 대한 답인지 보일 때 씁니다. |
+| **Conformance** | 서버가 규칙을 지키는지 여부. [conformance runner](/ko/develop/conformance)가 외부에서 검사합니다. |
+| **Definition check** | definition 패키지를 공개하기 전에 통과해야 하는 검사입니다. |
+| **Core** | 문제의 종류와 관계없이 모든 서버와 클라이언트가 따르는 메시지와 규칙입니다. |
+| **Extension** | 서버가 선언하는, Core에 대한 선택적 추가 기능입니다. |
+| **Binding** | 메시지를 전달하는 방법. HTTP, MCP, 한 프로세스 안의 호출이 있습니다. |
+| **Release, preview, draft** | release는 바뀌지 않습니다. draft는 다음 release를 위한 작업이고, preview는 미리 써 볼 수 있도록 번호를 붙인 draft의 사본입니다. [버전과 호환성](/ko/specification/draft/basic/versioning)을 참고하십시오. |
+| **Registry** | 서버와 definition을 통과한 검사와 함께 보여 주는 서비스. [Registry](/ko/develop/registry)를 참고하십시오. |

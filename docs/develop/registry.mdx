@@ -1,0 +1,115 @@
+---
+title: "Registry"
+description: "An index of Problem Definitions and the servers that implement them, with a conformance run for every server version."
+---
+
+The OCP registry indexes two kinds of record: **[Problem Definitions](/learn/problem-definitions)** and the **servers** that implement them. It answers the question a client starts with: which servers solve this Problem Definition version, and did they pass conformance? It is built like the [MCP Registry](https://github.com/modelcontextprotocol/registry). A public preview runs at [registry.preview.optimizationcontextprotocol.io](https://registry.preview.optimizationcontextprotocol.io); its data and API may change, and it may be reset. It holds the Problem Definitions published with the specification and the [reference servers](/develop/sdks#reference-servers).
+
+## Records
+
+**A definition record** names one Problem Definition version: its ID, version and title, the definition's [digest](/specification/draft/problem-definitions#digest), the SHA-256 of its lock's RFC 8785 form, and where the package lives, such as a folder of a git repository at a commit. The registry keeps a copy of the package assembled from the lock, and of every document the lock pins (the base and each part with their modules and cases, the combination cases and the assembler), each checked byte for byte against its digest, because they are the test material for every server that names the definition. A registry accepts a new definition version only with its lock; the only definitions it lists without one are the [versions published whole](/specification/draft/problem-definitions#versions-published-whole) before the first release.
+
+**A server record** names one server version: the protocol versions it speaks, the definition versions it implements, each with its digest, and how to reach it. A **remote** is a URL on the [HTTP binding](/specification/draft/basic/bindings/http); a **package** is installed and started as a process on the MCP binding, like the reference server for `routing.vehicles`:
+
+```json
+{
+  "name": "io.optimizationcontextprotocol/routing-vehicles",
+  "version": "0.1.0",
+  "description": "Vehicle routing with capacities, time windows, shifts and skills (routing.vehicles 0.3.0 and 0.2.0), solved with OR-Tools routing. A reference server: synthetic data, open-source solver.",
+  "license": "Apache-2.0",
+  "protocolVersions": [
+    "2026-12-31"
+  ],
+  "problemDefinitions": [
+    {
+      "id": "routing.vehicles",
+      "version": "0.3.0",
+      "digest": {
+        "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+      }
+    },
+    {
+      "id": "routing.vehicles",
+      "version": "0.2.0",
+      "digest": {
+        "sha256": "7195af8c7228232613faaac254793e053f709d91a81b25dbd2e495726e50325a"
+      }
+    }
+  ],
+  "packages": [{
+    "registryType": "git",
+    "identifier": "https://github.com/optimizationcontextprotocol/servers",
+    "version": "<commit>",
+    "subfolder": "src/routing-vehicles",
+    "transport": {"type": "stdio", "command": ["uv", "run", "--frozen", "--quiet", "ocp-server-routing-vehicles", "--mcp"]}
+  }]
+}
+```
+
+A server record may name only definitions already published, with the same digest. Names are `<namespace>/<name>`, and the publisher proves the namespace, through GitHub or a domain they control. To get a domain's reversed-domain namespace, such as `com.example` for `example.com`, the publisher proves the domain with a DNS TXT record or a file under `/.well-known/`, and the registry shows it as a verified publisher, like Docker Hub's verified publishers. The reference servers use `io.optimizationcontextprotocol`, which is reserved for the protocol project.
+
+## Publishing
+
+The tool for publishing to the registry is not public yet, so this page covers only finding and reading records. Until then, share a definition from your own public repository: anyone with a clone of it copies the package with `ocp-definition sync`, and [`ocp-definition check`](/develop/create-a-definition#write-the-base-and-parts) checks it without a registry.
+
+A published version never changes. A correction is a new version, and a version number is never used again for other content. A version's status says how it is shown: `active`, `deprecated` with a message, or `deleted`, which is no longer served.
+
+## Checked before it is listed
+
+The registry runs the whole [definition check](/specification/draft/problem-definitions#the-definition-check), assembly included, on every definition version, and lists it only when it passes.
+
+Every server version is run through a pinned version of the [conformance runner](/develop/conformance), with the packages of the definitions it names. A version is listed by default only when every check passed or does not apply, and every report is public, pass or fail. The registry does not rank servers or judge how good their plans are.
+
+## Finding definitions
+
+Before you write a definition, look for one that already fits. `GET /v0/definitions` lists every published definition version, and `search` narrows the list. It takes at least three characters, ignores case, and matches anywhere in a definition's ID and title, and in the IDs, titles and descriptions of its objectives, constraints, metrics, input fields and solution fields. A definition has no description of its own, so the words a reader searches for belong in those descriptions. In an ID, `_`, `/` and `-` also read as spaces, so `lost sales` finds an objective named `minimize_lost_sales`:
+
+```sh
+curl -s "https://registry.preview.optimizationcontextprotocol.io/v0/definitions?search=lost%20sales"
+```
+
+The response lists each matching version as `{"definition": …, "_meta": …}` under `definitions`, ordered by ID, with `metadata.nextCursor` for the next page when there is one.
+
+## Finding servers
+
+One request answers "which servers implement `routing.vehicles` 0.3.0?":
+
+```sh
+curl -s "https://registry.preview.optimizationcontextprotocol.io/v0/servers?definition=routing.vehicles&definition_version=0.3.0"
+```
+
+`search` works on `GET /v0/servers` too: it matches a server's name, title and description, and everything it matches for the definitions the server implements, so `GET /v0/servers?search=time%20windows` lists the servers of definitions with a time-window constraint.
+
+A client gets a definition's package, the same files every server is checked with, from the registry:
+
+```sh
+curl -s https://registry.preview.optimizationcontextprotocol.io/v0/definitions/routing.vehicles/versions/0.3.0/files/                  # the list, with each file's SHA-256
+curl -s https://registry.preview.optimizationcontextprotocol.io/v0/definitions/routing.vehicles/versions/0.3.0/files/definition.json   # one file
+```
+
+The Python SDK downloads the whole package and checks every file against its digest:
+
+```sh
+uv run ocp-definition fetch https://registry.preview.optimizationcontextprotocol.io routing.vehicles@0.3.0 --into definitions
+```
+
+Each server version's conformance report is at its record's address followed by `/conformance`, with the `/` in the server's name written as `%2F`:
+
+```sh
+curl -s https://registry.preview.optimizationcontextprotocol.io/v0/servers/io.optimizationcontextprotocol%2Frouting-vehicles/versions/0.1.0/conformance
+```
+
+## A registry is optional
+
+A client needs no registry to use a server, and a definition needs none to be used: a server serves its definition's schemas and digest in its capability, and the digest tells a client whether two servers use exactly the same definition. A registry helps clients find servers and see their conformance; it adds no meaning. An organization can run a private registry with the same record formats and its own admission policy.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Check conformance" icon="list-check" href="/develop/conformance">
+    The checks every listed server passes
+  </Card>
+  <Card title="Create a Problem Definition" icon="file-code" href="/develop/create-a-definition">
+    A new problem as a package others can use
+  </Card>
+</CardGroup>

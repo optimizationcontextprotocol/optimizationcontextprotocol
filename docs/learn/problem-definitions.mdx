@@ -1,0 +1,474 @@
+---
+title: "Problem Definitions and Evaluators"
+description: "What a Problem Definition fixes, what it leaves to servers, and why every number depends on its reference Evaluator."
+---
+
+A Problem Definition says what one class of optimization problems means. It is what lets two servers built by different people, with different solvers, read the same request the same way and mean the same things by their results. This page explains what a definition holds, using [`routing.vehicles`](/problems/routing-vehicles-0-3) 0.3.0 as the example. The rules every definition follows are in the specification's [Problem Definitions](/specification/draft/problem-definitions) page.
+
+## Why definitions exist
+
+Take a simple question: is a delivery within its time window if the van arrives in time but finishes unloading after the window closes? Two careful engineers can answer differently, and their routing services will then report different numbers for the same plan. Multiply that by every capacity, shift, penalty and unit, and two services that both "do vehicle routing" cannot be compared or swapped.
+
+A Problem Definition answers those questions once, in a form a program can check. `routing.vehicles` answers this one: the whole service, from its start to its end, falls within the window. A delivery that ends 380 seconds after its window closes has a `time_windows` violation of 380 seconds, on every server that solves the definition.
+
+A definition is a fixed model of one class of problems, written once by people who know the problem. OCP gives no language for writing models, and a client sends data, not a model: it picks from the objectives and constraints the definition offers. How a server turns the problem into a solver's model is its own business, and two servers may do it differently. Benchmark challenges work the same way: the ROADEF/EURO challenges publish a problem description, instance and solution formats and a checker, and teams solve the problem however they like. The terms a definition uses keep the meaning engineers give them.
+
+## What a definition fixes
+
+A definition is a published package, identified by an ID and an exact version, such as `routing.vehicles` 0.3.0. It fixes:
+
+**The input and the solution.** JSON Schemas for both. In `routing.vehicles` the input holds a depot, vehicles with capacities, shifts and skills, visits with demands, service times and time windows, and a matrix of distances and travel times. The solution holds the decisions: each vehicle's route, its departure, and when each stop starts. Every field states its unit, and every optional field states what leaving it out means: a visit without `serviceTime` takes 0 seconds.
+
+**Rules.** What makes output a solution of this problem at all. A visit served twice, or a route for a vehicle that does not exist, is not a worse plan; it is not a plan. `routing.vehicles` has six rules, such as "a visit is served at most once" and "a visit with required skills is served only by a vehicle that has them".
+
+**Metrics.** The numbers that measure a plan, each with a unit: `total_distance` in meters, `total_duration` in seconds, `vehicles_used`, `unassigned_visits`.
+
+**Objectives.** Which metrics a server can optimize, and in which direction: `minimize_total_distance`, `minimize_total_duration`, `minimize_vehicles_used`.
+
+**Constraints.** Conditions a plan can satisfy or break: `weight_capacity`, `volume_capacity`, `time_windows`, `shifts`, `all_visits_assigned`. A client selects each one as **hard**, which every feasible plan keeps, or **soft**, whose penalty is traded off against the objectives. Each constraint says how its violation is measured and where it is reported: a route over capacity is located at the route, with the excess in kilograms.
+
+**The combined objective.** How the selected objectives and soft penalties add up to the single number a server minimizes. In `routing.vehicles` it is a weighted sum.
+
+**Agreement tolerances.** How close a server's number must be to the Evaluator's, so that floating-point differences are not disagreements.
+
+**A reference Evaluator and cases.** A program that computes all of the above, and a set of worked cases that pin its answers. The next sections explain both.
+
+## Inside a definition
+
+The [specification](/specification/draft/problem-definitions) gives the rules for each part; this section shows them in `routing.vehicles` and explains why they are written the way they are.
+
+### Rules
+
+Validity rules say what makes output a solution at all; input data rules are what a field means when it is sent. In other problems: one state per nurse per day is a validity rule, and a nurse's request for a day off is an input data rule, since the field has no use besides the rule. A vehicle's number of trips that is 1 when absent is in force either way, so a rule on it is a validity rule. Anything a reasonable client might want off is a selectable constraint instead, which a server's `suggestedSelection` may include. A broken rule makes output not a solution whatever method or combination of solvers produced it. `routing.vehicles` has four validity rules and two input data rules:
+
+{/* include: problems/routing.vehicles/0.3.0/definition.json#/rules */}
+```json definition.json#/rules
+[
+  {
+    "id": "known_ids_only",
+    "kind": "validity",
+    "fields": [],
+    "description": "Routes name only vehicles and visits in the input."
+  },
+  {
+    "id": "one_route_per_vehicle",
+    "kind": "validity",
+    "fields": [],
+    "description": "A vehicle has at most one route. A route leaves the depot, serves its stops in order and returns to the depot; a vehicle with no route is not used."
+  },
+  {
+    "id": "each_visit_at_most_once",
+    "kind": "validity",
+    "fields": [],
+    "description": "A visit is served at most once. A visit on no route is unassigned, which the constraint all_visits_assigned measures."
+  },
+  {
+    "id": "times_consistent",
+    "kind": "validity",
+    "fields": ["/matrix/durations", "/visits/-/serviceTime"],
+    "description": "Each stop starts no earlier than the vehicle can arrive: the route's departure, or the end of the previous stop's service, plus the travel time. The vehicle may wait before a stop."
+  },
+  {
+    "id": "preassigned_vehicle",
+    "kind": "input_data",
+    "fields": ["/visits/-/preassignedVehicle"],
+    "description": "A visit with a preassigned vehicle is served, and by that vehicle."
+  },
+  {
+    "id": "required_skills",
+    "kind": "input_data",
+    "fields": ["/visits/-/requiredSkills"],
+    "description": "A visit with required skills is served only by a vehicle whose skills include every one."
+  }
+]
+```
+{/* end include */}
+
+### Metrics and objectives
+
+`routing.vehicles` defines five metrics:
+
+{/* include: problems/routing.vehicles/0.3.0/definition.json#/metrics */}
+```json definition.json#/metrics
+[
+  {
+    "id": "total_distance",
+    "unit": "m",
+    "description": "The sum over routes of the matrix distances along depot, stops in order, depot.",
+    "definedBy": {"kind": "base", "id": "routing.vehicles", "version": "0.3.0"}
+  },
+  {
+    "id": "total_duration",
+    "unit": "s",
+    "description": "The sum over routes of the time from departure to return. A route returns at its last stop's start plus service time plus the travel time to the depot; waiting counts.",
+    "definedBy": {"kind": "base", "id": "routing.vehicles", "version": "0.3.0"}
+  },
+  {
+    "id": "vehicles_used",
+    "unit": "1",
+    "description": "The number of routes.",
+    "tolerance": {"relative": 0, "absolute": 0},
+    "definedBy": {"kind": "base", "id": "routing.vehicles", "version": "0.3.0"}
+  },
+  {
+    "id": "unassigned_visits",
+    "unit": "1",
+    "description": "The number of visits on no route.",
+    "tolerance": {"relative": 0, "absolute": 0},
+    "definedBy": {"kind": "base", "id": "routing.vehicles", "version": "0.3.0"}
+  },
+  {
+    "id": "unassigned_penalty",
+    "unit": {"fromInput": "/currency"},
+    "description": "The sum of the unassigned visits' penalties; an absent penalty counts 0.",
+    "definedBy": {"kind": "base", "id": "routing.vehicles", "version": "0.3.0"}
+  }
+]
+```
+{/* end include */}
+
+It also defines three objectives, which minimize the first three. Each has a `scale` in its metric's unit, which turns the metric into a pure number so that it can be weighed against the others. The one for distance:
+
+{/* include: problems/routing.vehicles/0.3.0/definition.json#/objectives/0 */}
+```json definition.json#/objectives/0
+{
+  "id": "minimize_total_distance",
+  "metric": "total_distance",
+  "direction": "minimize",
+  "parametersSchema": {
+    "type": "object",
+    "properties": {
+      "scale": {"type": "number", "exclusiveMinimum": 0, "default": 1}
+    },
+    "additionalProperties": false
+  },
+  "parameterFields": [
+    {
+      "name": "scale",
+      "unit": "m",
+      "whenAbsent": null,
+      "description": "What the combined objective divides the total distance by. Recommended when several objectives are selected: the value of a plan the client already has."
+    }
+  ],
+  "definedBy": {
+    "kind": "objective",
+    "id": "minimize_total_distance",
+    "version": "0.1.0"
+  }
+}
+```
+{/* end include */}
+
+### The combined objective and scales
+
+The Evaluator computes the combined objective so that a client can check the number the server optimized. Core has two forms: a weighted sum, and `lexicographic`, a ranked order that compares plans on the first rank and on the next only to break a tie, as in Gurobi's hierarchical objectives, with each objective first rounded down to a step the client chooses, so that a difference too small to matter does not decide the order ([Ranked objectives](/specification/draft/server/solve#ranked-objectives)). The client chooses: a selection that ranks its objectives gets the ranked order, and one that does not gets the weighted sum, in every definition built from a lock.
+
+`routing.vehicles` uses Core's form, a weighted sum:
+
+{/* include: problems/routing.vehicles/0.3.0/definition.json#/combinedObjective */}
+```json definition.json#/combinedObjective
+{
+  "form": "weighted_sum",
+  "value": "number",
+  "description": "The sum over selected objectives of weight times value divided by scale, plus the sum over soft instances of weight times penalty."
+}
+```
+{/* end include */}
+
+Objectives measured in different units, such as meters and vehicles, trade off sensibly only on chosen scales, and a server never invents them. A client gets them by evaluating a plan it has, or by a short solve, and sends the objective values back as `scale` parameters.
+
+### Constraints and where they are broken
+
+A violation is 0, for exact, unless the data are decimal and the definition allows a small excess, as solvers' feasibility tolerances do. One place where a constraint is broken is, for example, a late stop or a nurse's day over a limit, and the number of places is the length of the list. A vehicle with no route points at its item in the input, since the solution does not hold it; where a pointer cannot say where within an item, such as the date on which a coverage row is broken, the location adds a `detail`. A rule that counts places rather than amounts, such as "fewest late stops", is a constraint or objective of its own.
+
+A soft penalty is the violation unless the definition gives another formula, such as the sum of each stop's lateness squared, which makes one long delay cost more than several short ones. A parameter's absence can mean something a schema default cannot say, such as "every vehicle"; what an instance applies to, such as which nurses, is one of its parameters.
+
+In `routing.vehicles`, `all_visits_assigned` locates each unassigned visit at its item in the input and gives its own penalty formula, in the input's currency:
+
+{/* include: problems/routing.vehicles/0.3.0/definition.json#/constraints/4 */}
+```json definition.json#/constraints/4
+{
+  "id": "all_visits_assigned",
+  "description": "Every visit is on a route. The violation is the number of visits on no route.",
+  "unit": "1",
+  "penaltyUnit": {"fromInput": "/currency"},
+  "tolerance": {"relative": 0, "absolute": 0},
+  "parametersSchema": {"type": "object", "maxProperties": 0},
+  "parameterFields": [],
+  "location": "An unassigned visit, at its item in the input, with amount 1.",
+  "penalty": "The sum of the unassigned visits' unassignedPenalty, in the input's currency.",
+  "satisfiedWithin": 0,
+  "definedBy": {
+    "kind": "constraint",
+    "id": "all_visits_assigned",
+    "version": "0.1.0"
+  }
+}
+```
+{/* end include */}
+
+### Units and agreement tolerances
+
+Units are UCUM codes, as FHIR uses them, or ISO 4217 currencies. A definition that works in any currency, or any volume unit, takes the unit as input and points to it. A money rate keeps its currency apart from its reference quantity, as schema.org's `UnitPriceSpecification` does. Where the world has a unit, such as meters, seconds or kilograms, the definition fixes it.
+
+A metric, a constraint or the combined objective may have its own agreement tolerance, since one tolerance rarely fits counts, money and ratios alike. Core's one shared data type, `TimeWindow`, exists so that a time window is written the same way in every problem.
+
+### Vendor data
+
+The vendor data slot on every input object is where, for example, a vehicle's driver breaks go for a server's own break constraint. Authors write nothing for it: the build tools add it. The definition check proves that it changes nothing by sending every case again with vendor data added. Only two things read it: a vendor's part pinned in a definition, and a server's own objectives and constraints. Each declares the keys it reads, under its vendor's prefix, and reads them only when it is selected: a part in its document, a server in its capability, which also says where each key goes.
+
+### Bases, parts and locks
+
+Every new definition version is written in pieces. The **base** is the shape of the problem: the input every request has, the solution, the rules and the metrics. Each constraint and each objective is a **part**: a small document with its own version, its own cases and the code that measures it. A **lock** picks one version of the base and of each part, and of the program that assembles them, as a lockfile picks the exact version of each dependency of a program, and the lock's digest is the definition's. It also holds cases that select several parts at once, to test how they combine. `scheduling.shifts` 0.3.0 is a lock that pins its base, five constraint parts such as `min_rest` and `coverage`, and two objective parts.
+
+Clients and servers do not read the pieces: they read the definition assembled from the lock, the same `definition.json`, Evaluator and cases as the versions published whole before the first release, such as `routing.vehicles` 0.2.0, and the capability serves the lock beside it, or null for one of those versions. A definition with one objective and no constraint is still a base and one part. The pieces are for sharing. Two definitions that pin `min_rest` 0.1.0 mean the same by it; a conformance report says which part a server fails, judging each part on what that part defines, such as `min_rest`'s violations, and the combined objective under the lock; and a vendor that needs one more constraint writes a part under its own prefix, reading its own vendor data keys, and pins it beside the others instead of forking the definition.
+
+There is one base per shape of solution and meaning of its numbers: pickup and delivery is a separate base because its plan has pairs of stops, not because it has more constraints, and ordering against uncertain demand is a separate definition from ordering against known demand because its costs are averages over possible demands, even though both plans are one quantity per product. A base reaches 1.0 only once two independent servers serve it, so that it is known to fit more than one way of solving. A definition written from one server stays under that vendor's prefix until a second server serves it, as [Create a Problem Definition](/develop/create-a-definition) advises. [Bases, parts and locks](/specification/draft/problem-definitions#bases-parts-and-locks) gives the rules.
+
+## What a definition leaves to servers
+
+A definition fixes meaning, not method. Each server decides, and declares in its [capability](/specification/draft/server/capability):
+
+- which of the definition's objectives and constraints it accepts, and as hard, soft or both;
+- which solver it runs and how it builds its model;
+- which time limits it accepts, and any tuning knobs it offers as solve parameters, such as a search strategy;
+- whether it runs long solves as jobs, and how large a message it takes.
+
+A server that solves only part of a definition is still a server for that definition: it accepts a smaller set of [selections](/specification/draft/basic/selection), and the capability says which. A server may also add objectives, constraints or metrics of its own, under a name prefixed with its own domain; clients see them in the capability, and they are never mistaken for the definition's.
+
+## The reference Evaluator
+
+Prose cannot settle how a number is computed. The reference Evaluator does: **the Evaluator is the definition**, and the prose explains it.
+
+An Evaluator is a command-line program shipped in the package. It reads one JSON request on standard input, an input, a selection and optionally a solution, and writes one JSON response: whether the solution is valid, the combined objective, every metric, every selected constraint's violation and penalty with the places it is broken, and any issues. It never sees how the solution was found, which is what lets a server keep its method to itself while anyone can check its answer.
+
+Every number a server reports depends on this program:
+
+- A server's metrics and constraint evaluations must agree with the Evaluator within the definition's agreement tolerances. Most servers simply run the Evaluator on their solver's plan; the [Python SDK](/develop/build-server) does it for you.
+- A result's status depends on it too. A plan is `feasible` only when it keeps the definition's rules and every hard constraint selected, as the Evaluator measures them.
+- The [conformance runner](/develop/conformance) runs the Evaluator on a server's answers and compares.
+
+The Evaluator measures one plan. It cannot tell whether a better plan exists, so an `optimal` claim stays the solver's word, backed by the proof it reports. [Results and solve jobs](/learn/results-and-jobs#statuses-and-proofs) explains how that is shown.
+
+Its contract is short. It receives only requests that already pass the schemas, so it needs no JSON Schema validator of its own, and its cases need not test, for example, a soft instance without a weight; if it checks again, it reports the same issues, so a server gets the same answer either way. Input that lacks a field the selection requires is `MISSING_REQUIRED_DATA` even when a server's input schema for that selection would have rejected it. A violation of the whole plan, such as too many routes in all, is located at the part of the solution it counts. Being a command-line program, it can be written in any language and run by any checker, as the ROADEF/EURO checkers and the MIPLIB solution checker are.
+
+A definition names its Evaluator with the command that runs it and the SHA-256 of its bytes, so the definition's digest pins it too. `routing.vehicles` names its own:
+
+{/* include: problems/routing.vehicles/0.3.0/definition.json#/evaluator */}
+```json definition.json#/evaluator
+{
+  "path": "evaluator.py",
+  "digest": {
+    "sha256": "bc70ac2929803f3c66f36167dca6925361e8439791a47f50f1aefa7204fa1e38"
+  },
+  "command": ["python3", "evaluator.py"]
+}
+```
+{/* end include */}
+
+### A worked evaluation
+
+Given this request, a plan that overloads one van, with `weight_capacity` selected soft at weight 0.5:
+
+{/* include: problems/routing.vehicles/0.3.0/cases/route-over-weight-capacity.json#/request */}
+```json route-over-weight-capacity.json#/request
+{
+  "input": {
+    "depot": "hub",
+    "currency": "EUR",
+    "vehicles": [
+      {
+        "id": "v1",
+        "capacity": {"weight": 600}
+      },
+      {
+        "id": "v2",
+        "capacity": {"weight": 700},
+        "skills": ["refrigerated"]
+      }
+    ],
+    "visits": [
+      {
+        "id": "a",
+        "demand": {"weight": 300},
+        "serviceTime": 300,
+        "unassignedPenalty": 50
+      },
+      {
+        "id": "b",
+        "demand": {"weight": 200},
+        "serviceTime": 300,
+        "unassignedPenalty": 50
+      },
+      {
+        "id": "c",
+        "demand": {"weight": 400},
+        "serviceTime": 600,
+        "requiredSkills": ["refrigerated"],
+        "unassignedPenalty": 80
+      },
+      {
+        "id": "d",
+        "demand": {"weight": 250},
+        "serviceTime": 300,
+        "preassignedVehicle": "v2",
+        "unassignedPenalty": 80
+      }
+    ],
+    "matrix": {
+      "nodes": ["hub", "a", "b", "c", "d"],
+      "distances": [
+        [0, 2000, 3000, 4000, 5000],
+        [2000, 0, 1500, 3500, 4500],
+        [3000, 1500, 0, 2500, 3500],
+        [4000, 3500, 2500, 0, 1000],
+        [5000, 4500, 3500, 1000, 0]
+      ],
+      "durations": [
+        [0, 200, 300, 400, 500],
+        [200, 0, 150, 350, 450],
+        [300, 150, 0, 250, 350],
+        [400, 350, 250, 0, 100],
+        [500, 450, 350, 100, 0]
+      ]
+    }
+  },
+  "objectives": [],
+  "constraints": [
+    {
+      "id": "weight_capacity",
+      "instanceId": "weight_capacity",
+      "hardness": "soft",
+      "weight": 0.5,
+      "parameters": {}
+    }
+  ],
+  "solution": {
+    "routes": [
+      {
+        "vehicle": "v1",
+        "departure": "2030-01-15T09:00:00Z",
+        "stops": [
+          {"visit": "b", "start": "2030-01-15T09:05:00Z"}
+        ]
+      },
+      {
+        "vehicle": "v2",
+        "departure": "2030-01-15T08:50:00Z",
+        "stops": [
+          {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+          {"visit": "d", "start": "2030-01-15T09:11:40Z"},
+          {"visit": "a", "start": "2030-01-15T09:24:10Z"}
+        ]
+      }
+    ]
+  }
+}
+```
+{/* end include */}
+
+the Evaluator answers that the plan is valid, with the second route 250 kg over, and a combined objective of 17625, a pure number: the 17500 m of distance divided by its 1 m scale, plus the soft constraint's weight of 0.5 times its penalty of 250:
+
+{/* include: problems/routing.vehicles/0.3.0/cases/route-over-weight-capacity.json#/expected */}
+```json route-over-weight-capacity.json#/expected
+{
+  "valid": true,
+  "combinedObjective": 125.0,
+  "metrics": [
+    {"id": "total_distance", "value": 17500, "reason": null},
+    {"id": "total_duration", "value": 3450, "reason": null},
+    {"id": "vehicles_used", "value": 2, "reason": null},
+    {"id": "unassigned_visits", "value": 0, "reason": null},
+    {"id": "unassigned_penalty", "value": 0, "reason": null}
+  ],
+  "constraints": [
+    {
+      "instanceId": "weight_capacity",
+      "violation": 250,
+      "penalty": 250,
+      "locations": [
+        {"path": "/solution/routes/1", "amount": 250}
+      ],
+      "reason": null
+    }
+  ],
+  "issues": []
+}
+```
+{/* end include */}
+
+The whole package of [`routing.vehicles`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/tree/main/problems/routing.vehicles/0.3.0) is an example to read.
+
+## Cases
+
+A definition ships cases: worked requests with the response the Evaluator must give. Some test input checks, such as an input whose distance matrix is not square. Others test measurements, such as a plan that leaves one visit unassigned with `all_visits_assigned` selected soft, whose combined objective is the distance plus the visit's penalty. Every rule is broken, every constraint violated, every optional field left out, and every field a selection requires refused when it is missing, by at least one case. Each expected response is worked out by an independent method, by hand, in a spreadsheet, or with a brute-force or other program, never by the solver a server will use, so that a case can catch the server's own bugs.
+
+Cases are what make a definition testable. The [definition check](/specification/draft/problem-definitions#the-definition-check) runs the Evaluator on every case before a definition is published, and conformance sends the same cases to a server.
+
+Each situation the [specification's responses by situation](/specification/draft/problem-definitions#responses-by-situation) lists has a case:
+
+- Input breaks the input schema: [`input-breaks-schema`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/input-breaks-schema.json).
+- Selection the definition does not have: [`unsupported-selection`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/unsupported-selection.json).
+- Selection needs a field the input lacks: [`volume-missing-when-selected`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/volume-missing-when-selected.json), `volume_capacity` without `/input/vehicles/0/capacity/volume`.
+- Input fails another check: [`duplicate-visit-id`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/duplicate-visit-id.json), [`preassigned-vehicle-unknown`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/preassigned-vehicle-unknown.json), and [`matrix-not-square`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/matrix-not-square.json) for the definition's own `MATRIX_SHAPE`.
+- Solution breaks a rule: [`skill-missing`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/skill-missing.json), `RULE_BROKEN` at `/solution/routes/0/stops/1` with `required_skills`.
+- Solution names something the input lacks: [`unknown-vehicle`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/unknown-vehicle.json), `UNKNOWN_REFERENCE` with `known_ids_only`.
+- Input and selection only, accepted: [`valid-input`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/valid-input.json).
+- A measured solution, and hard instances satisfied: [`feasible-plan`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/feasible-plan.json).
+- Hard instance violated: [`unassigned-visit-hard`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/unassigned-visit-hard.json), violation 1, combined objective 14000, the distance alone.
+- Soft instance: [`unassigned-visit-soft`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/unassigned-visit-soft.json), penalty 50 at weight 1, combined objective 14050.
+- A location needs more than a path: [`route-outside-shift`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/routing.vehicles/0.3.0/cases/route-outside-shift.json), `{"shiftBound": "start"}`.
+- A metric the input cannot give: [`hourly-costs-left-out`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/problems/scheduling.shifts/0.3.0/cases/hourly-costs-left-out.json), `labor_cost` with no hourly costs.
+
+## Where definitions appear in messages
+
+**In the capability**, a server serves the definition it solves: its ID, version, input and solution schemas, its **digest**, a SHA-256 that pins every document and file the definition is built from, and its lock, which names the version of each part. A client can prepare input for a server it has never seen, and can tell whether two servers use exactly the same definition by comparing digests.
+
+**In a request**, the client names the definition with `problemDefinition: {id, version}`, sends an input that matches the definition's input schema, and selects objectives and constraints by the definition's IDs:
+
+```json
+{
+  "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+  "objectives": [{"id": "minimize_total_distance", "weight": 1}],
+  "constraints": [
+    {"id": "weight_capacity", "hardness": "hard"},
+    {"id": "all_visits_assigned", "hardness": "soft", "weight": 1}
+  ]
+}
+```
+
+**In a result**, the server names the exact definition version it applied, with its digest, and the selection it applied, with every default filled in; its provenance carries fingerprints, the digests of the input as the server received it and of the applied selection, which with the definition's digest in `problemDefinition.digest` match the result to exactly what was solved. Data the server fetched, such as distances from a road network, comes after the input's fingerprint and is returned in the result, so two results with equal fingerprints answer the same problem only when neither server fetched data, or both report the same fetched values. The metrics and constraint evaluations use the definition's IDs and units. They are the server's own numbers: a client that wants an independent check runs the Evaluator itself (see below).
+
+A patch version changes no schema and no number, so a server that serves 0.2.1 answers a request for 0.2.0, and its result names 0.2.1. Any other difference in version is a different definition until a check proves otherwise; nothing about compatibility is inferred from the numbers alone. See [Versioning](/specification/draft/basic/versioning).
+
+## Checking a result yourself
+
+A client that keeps its own copy of the package can re-run the Evaluator on any result. With the Python SDK:
+
+```python
+from ocp_sdk import definition_for
+
+package = definition_for(capability, "definitions")  # your copy; its digest must match the server's
+report = client.verify(result, package, request)
+print(report.ok)            # True when no claim is contradicted
+print(report.contradicted)  # e.g. a metric the server reported differently from the evaluator
+```
+
+`verify` checks that the plan keeps the rules, that each metric, violation and the combined objective match the Evaluator, and that the status fits the plan. An `optimal` claim is listed as not checkable from one plan. [Call a server](/develop/call-a-server#check-a-result-yourself) shows the whole flow.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Published definitions" icon="list" href="/problems/overview">
+    routing.vehicles, scheduling.shifts and inventory.replenishment, with worked cases
+  </Card>
+  <Card title="Create a Problem Definition" icon="file-code" href="/develop/create-a-definition">
+    Package your own problem with an Evaluator and cases
+  </Card>
+  <Card title="Results and solve jobs" icon="clipboard-check" href="/learn/results-and-jobs">
+    How a result reports what the Evaluator measured
+  </Card>
+  <Card title="Specification: Problem Definitions" icon="book" href="/specification/draft/problem-definitions">
+    What every definition must contain, and the definition check
+  </Card>
+</CardGroup>

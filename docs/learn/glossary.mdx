@@ -1,0 +1,79 @@
+---
+title: "Glossary"
+description: "The words OCP uses with a meaning of their own, each in a sentence or two."
+---
+
+Each entry says what a word means in OCP and links to the page that defines it. The [specification](/specification/draft/index) decides when the two differ.
+
+## Asking for a plan
+
+| Term | Meaning |
+| --- | --- |
+| **Client** | The program that sends requests: your application, or an SDK inside it. |
+| **Server** | A program that answers OCP requests, with any solver behind it. |
+| **Solver** | What finds the plan inside a server, such as an optimization library or a heuristic. OCP does not see it. |
+| **Capability** | What a server says it offers: its definitions, objectives, constraints, limits and extensions. See [Get capability](/specification/draft/server/capability). |
+| **Input** | The data of one problem, such as today's visits and vehicles, in the form the definition's schema gives. |
+| **Selection** | The objectives and constraints a request chooses, with their weights and parameters. See [Selection](/specification/draft/basic/selection). |
+| **Instance** | One use of a constraint in a selection. The same constraint can be selected twice with different parameters, so each use has an `instanceId`. In "problem instance", the word means one input. |
+| **Hard, soft** | A plan that breaks a hard constraint is not feasible. Breaking a soft one adds a penalty instead. |
+| **Weight, scale** | A weight says how much an objective matters. A scale is the amount that counts as one: with `scale` 1000, distance in meters counts in kilometers. |
+| **Penalty** | What breaking a soft constraint adds to the combined objective, before its weight: the violation, unless the definition gives another amount. |
+| **Rank** | The order in which objectives are compared when a selection puts one strictly before another. |
+| **Budget** | The time limit a request gives the server's search. |
+| **Solve job** | A solve that runs on after the call returns. The client asks for its result later. |
+
+## Reading a result
+
+| Term | Meaning |
+| --- | --- |
+| **Solution** | The plan, in the form the definition's schema gives. "Plan" is the ordinary word for it. |
+| **Metric** | A measured number with a unit, such as `total_distance` in meters. |
+| **Objective** | A metric the server is asked to make as small or as large as possible. |
+| **Violation** | By how much a plan breaks a constraint, in the constraint's unit. |
+| **Combined objective** | The single value (or one value for each rank) that the selected objectives and penalties add up to. |
+| **Status** | What the server found: `optimal`, `feasible`, `infeasible` or `unknown`. See [Results and solve jobs](/learn/results-and-jobs). |
+| **Termination** | Why the search stopped, such as `completed` or `time_limit`. It says nothing about how good the plan is; the status does. |
+| **Applied selection** | The selection the server used, with every weight and parameter written out. |
+| **Proof, certificate** | What a claim such as `optimal` rests on. A certificate is a proof a separate program can check. |
+| **Provenance** | The software, versions, parameters and time behind a result. |
+| **Issue** | One thing wrong with a request's problem or selection, with a code and the place it was found. |
+| **Failure** | The answer to a call that could not be carried out, with an error code. |
+
+## Building a server with an SDK
+
+| Term | Meaning |
+| --- | --- |
+| **Offer** | What your server supports, written in code. The SDK turns it into the capability. See [Build a server](/develop/build-server#the-offer). |
+| **Proposal** | What your solver hands back: a plan, why it stopped, and any claim that the plan is optimal or that none exists. The SDK measures the plan and decides the status. |
+
+## Defining a problem
+
+| Term | Meaning |
+| --- | --- |
+| **Problem Definition** | The published meaning of one class of problems, under an ID and a version. "Definition" for short. See [Problem Definitions](/learn/problem-definitions). |
+| **Evaluator** | The program in a definition that measures any plan. Its numbers decide. |
+| **View** | The input and the plan as the base's module prepares them for the parts to measure. |
+| **Case** | An input, a selection and a plan with the answers the Evaluator must give. |
+| **Rule** | A condition that makes output a solution at all. A plan cannot trade it away, unlike a constraint. |
+| **Base** | The piece of a definition that its parts are written for: the input, the solution, the rules and the shared metrics. |
+| **Part** | One objective or one constraint, with its own version, written for a base. |
+| **Lock** | The file that names the exact base and parts of a definition version, each with its digest. |
+| **Assembler** | The program that builds a definition package from a lock. |
+| **Package** | The folder a server and a client copy: `definition.json`, the Evaluator, the cases and the lock. |
+| **Base definition** | A definition published with this specification, meant to be built on. Not the same as a base, which is one of its pieces. |
+| **Vendor prefix** | The start of an ID that shows who owns it, such as `com.example/`. |
+
+## Checking and versions
+
+| Term | Meaning |
+| --- | --- |
+| **Digest** | A SHA-256 that identifies exact content. Equal digests mean equal content. |
+| **Fingerprint** | A digest of what a request asked for, so that two results can be shown to answer the same question. |
+| **Conformance** | Whether a server follows the rules, checked from outside by the [conformance runner](/develop/conformance). |
+| **Definition check** | The test a definition package passes before it is published. |
+| **Core** | The messages and rules every server and client follows, whatever the problem. |
+| **Extension** | An optional addition to Core that a server declares. |
+| **Binding** | How messages travel: HTTP, MCP, or a call within one process. |
+| **Release, preview, draft** | A release never changes. The draft is the work towards the next one, and a preview is a numbered copy of it to try. See [Versioning](/specification/draft/basic/versioning#releases-previews-and-the-draft). |
+| **Registry** | A service that lists servers and definitions with the checks they passed. See [Registry](/develop/registry). |

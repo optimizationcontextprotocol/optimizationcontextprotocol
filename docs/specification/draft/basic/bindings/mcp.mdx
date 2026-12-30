@@ -1,0 +1,38 @@
+---
+title: "MCP"
+---
+
+The MCP binding carries OCP messages as tool calls of the [Model Context Protocol](https://modelcontextprotocol.io), for AI applications. It is optional: Core does not require it.
+
+## Tools
+
+The MCP binding offers the tools `ocp_get_capability`, `ocp_get_input_schema`, `ocp_validate`, `ocp_solve` and `ocp_evaluate`, one for each operation. A server that offers jobs also offers `ocp_start_solve_job`, which takes a `SolveRequest`, and `ocp_get_solve_job` and `ocp_cancel_solve_job`, which take a `GetJobRequest` and a `CancelJobRequest`. Each operation tool takes its Core request message as its arguments, `ocp_get_capability` a `GetCapabilityRequest`. A call to a tool the server does not offer returns a `Failure` with `NOT_FOUND`. A server whose `jobSupport` is `required` does not offer `ocp_solve`.
+
+## Transports
+
+A server MUST offer at least one of MCP's two standard [transports](https://modelcontextprotocol.io/specification/latest/basic/transports), and MAY offer both:
+
+- **stdio:** the client starts the server as a process and exchanges messages over its standard input and output. The server's address is the command that starts it.
+- **Streamable HTTP:** the server runs on its own and clients connect to it. Its address is the URL of its MCP endpoint, such as `https://ocp.example.org/mcp`.
+
+The tools, the messages and every rule on this page are the same over both. Connections, sessions and authorization are MCP's. Streamable HTTP carries MCP messages, so it is not the [HTTP binding](/specification/draft/basic/bindings/http), which carries Core messages on its own routes; a server may offer both.
+
+## Messages
+
+The `structured_content` of every operation tool MUST be a Core message. The text content MUST be the same JSON, and a Core `Failure` MUST be returned with `is_error=true`.
+
+## Size limits
+
+The size of a request is that of the tool call's arguments, and the size of a response that of its structured content, each as JSON without insignificant whitespace and with no escapes beyond those JSON requires, in UTF-8. A request over the server's [`sizeLimits.mcp`](/specification/draft/server/capability#size-limits) `maxRequestBytes` gets a `Failure` with `LIMIT_EXCEEDED` and a null `solveId`, and an answer that would exceed `maxResponseBytes` gets `LIMIT_EXCEEDED` instead. A host may have smaller limits of its own; an extension can let a document too large for either travel by reference.
+
+## Jobs
+
+Solve jobs are ordinary tools, so they work with any MCP client. MCP's own tasks are an extension in Beta ([MCP Tasks](https://modelcontextprotocol.io/extensions/tasks/overview)). Once they settle, a later version of this binding may carry solve jobs as task-augmented calls to `ocp_solve`; `jobSupport` already uses the same values as MCP's `execution.taskSupport`.
+
+## Agent guidance
+
+A server MAY also offer a start guide for models, as a tool, through an [extension](/specification/draft/basic/extensions).
+
+## References
+
+[MCP Python SDK](https://py.sdk.modelcontextprotocol.io/), [MCP client](https://py.sdk.modelcontextprotocol.io/client/), [MCP Tasks](https://modelcontextprotocol.io/extensions/tasks/overview).

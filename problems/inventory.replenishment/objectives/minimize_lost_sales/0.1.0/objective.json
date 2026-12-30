@@ -1,0 +1,50 @@
+{
+  "kind": "ObjectivePackage",
+  "id": "minimize_lost_sales",
+  "version": "0.1.0",
+  "base": {
+    "id": "inventory.replenishment",
+    "version": "^0.3.0"
+  },
+  "metric": "lost_sales",
+  "direction": "minimize",
+  "parametersSchema": {
+    "type": "object",
+    "properties": {
+      "scale": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "default": 1
+      }
+    },
+    "additionalProperties": false
+  },
+  "parameterFields": [
+    {
+      "name": "scale",
+      "unit": "1",
+      "whenAbsent": null,
+      "description": "The objective's value is divided by it in the combined objective, so that objectives in different units trade off on chosen terms; for example the lost sales of a plan the client has."
+    }
+  ],
+  "input": {
+    "fields": [],
+    "vendorData": [],
+    "requires": [],
+    "requiresWhenSoft": []
+  },
+  "inputFields": [],
+  "issueCodes": [],
+  "metrics": [],
+  "module": null,
+  "cases": [
+    {
+      "path": "cases/fill-rate-soft-with-scales-minimize-lost-sales.json",
+      "digest": {
+        "sha256": "2ccb601b30fa72941a62241c4ad1e3ff74f53d77e3b00be508a43f42e3cf7fce"
+      },
+      "layer": "problem_definition_evaluation"
+    }
+  ],
+  "extensions": {}
+}

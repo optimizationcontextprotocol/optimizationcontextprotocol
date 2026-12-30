@@ -1,0 +1,609 @@
+---
+title: "Create a Problem Definition"
+description: "Define a problem as a base and parts pinned by a lock, write the modules and cases, check it, publish it, serve it and call it: one path, with a bin packing definition as the running example."
+---
+
+Every new definition has a lock, even with a single part. To change a published component, create a new version and pin it in a new lock. See [published identity](/specification/draft/basic/versioning#published-identity).
+
+This guide is for people who know a class of problems, such as bin packing, nurse rostering or inventory replenishment, and want servers to solve it in a way clients can check. It follows one [Problem Definition](/learn/problem-definitions) from the first decision to a client checking a server's answer:
+
+1. decide what you are writing: a part for a published base, or a definition of your own;
+2. write the base and parts: schemas, declarations, the modules that check and measure, and cases;
+3. seal them, assemble the definition from its lock, and run the definition check;
+4. publish it;
+5. serve it and test the server;
+6. call the server and check its answer with your own copy of the definition.
+
+The running example is `com.example/bin-packing` 0.1.0, a small vendor definition: items with weights go into identical bins of a given capacity. Its base, its parts, its lock and the package assembled from them, with the build script, the case script, a server and a client, are in the specification's repository under [`examples/definitions/bin-packing`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/tree/main/examples/definitions/bin-packing). The last part shows the other way to start, from a published base definition, with [`routing.vehicles`](/problems/routing-vehicles-0-3).
+
+Each step links to the specification's rule instead of restating it. What a definition is and why it has an Evaluator is in [Problem Definitions and Evaluators](/learn/problem-definitions); the normative rules are in the specification's [Problem Definitions](/specification/draft/problem-definitions).
+
+### Prerequisites
+
+- Python 3.12 or later and [uv](https://docs.astral.sh/uv/), for the scripts, the modules, the definition check and the server
+- Clones of the specification and the conformance runner, side by side:
+
+```bash
+git clone https://github.com/optimizationcontextprotocol/optimizationcontextprotocol
+git clone https://github.com/optimizationcontextprotocol/conformance
+```
+
+The quickest start is the SDK's `ocp-definition init`, which writes the example into a new folder. Then make the folder a project that uses the SDK:
+
+```bash
+uvx --from ocp-sdk ocp-definition init bin-packing
+cd bin-packing
+uv init --bare
+uv add "ocp-sdk[mcp]"
+```
+
+```text
+wrote the com.example/bin-packing@0.1.0 starter to bin-packing:
+  com.example/bin-packing/base/0.1.0/     the base: base.json, base.py (input, rules, metrics), cases/
+  com.example/bin-packing/constraints/    a part per constraint: constraint.json, measure.py, cases/
+  com.example/bin-packing/objectives/     a part per objective: objective.json, cases/
+  com.example/bin-packing/0.1.0/          the lock, its combinations/, and the package assembled from them
+  make_cases.py, build.py                 write the cases, then the documents and the lock
+  server.py, client.py                    a server built with the SDK, and a client that calls it
+  bin-packing/                            the server's copy of the package
+```
+
+`--no-cache` makes uv build the SDK from your clone as it is now. Until it is released, the SDK's version stays the same from commit to commit, so without it uv may run a build of an older checkout, which writes an older starter.
+
+Every command below runs as shown in this folder. To write your own definition, pass `--id` with your own ID, such as `--id com.acme/knapsack`, and replace the files as you go.
+
+## Decide what you are writing
+
+### Use a base definition, add a part, or write your own
+
+A Problem Definition is built from [a base and parts](/specification/draft/problem-definitions#bases-parts-and-locks): the base is the shape of the problem, each constraint and objective is a part with its own version, and a lock pins one version of each. That lets servers share what they agree on and add their own without forking it:
+
+| Piece | Who writes it | ID | Example |
+| --- | --- | --- | --- |
+| Base and parts | The protocol's maintainers, with the servers that implement them | Plain | `scheduling.shifts`, `min_rest` |
+| Vendor part, and a lock that pins it | A domain team or a vendor, under its own namespace | Vendor-prefixed | `com.example/max_hours_per_week`, pinned in `com.example/shifts-with-hours` |
+| A base of your own, its parts and a lock | A domain team or a vendor, under its own namespace | Vendor-prefixed base and lock; plain IDs for its own parts | `com.example/bin-packing`, with `bin_capacity` and `minimize_bins_used` |
+| Server specifics | One server | None: they are part of the server's capability | A server's own break constraint |
+
+Look first for a published definition that fits. A [registry](/develop/registry#finding-definitions) lists them at `GET /v0/definitions`, and `?search=` matches words in a definition's ID and title and in the names and descriptions of its objectives, constraints, metrics, input and solution fields.
+
+Pick the lightest one that fits:
+
+- **A published definition already fits your problem.** Serve it as it is; see [Using a base definition](#using-a-base-definition).
+- **A definition fits, but your server needs one more piece of data,** such as a vehicle's driver breaks. Every object in a definition's input has a [vendor data slot](/specification/draft/problem-definitions#vendor-data), `vendorData`, whose keys carry your prefix. Your server reads its keys only when one of its own objectives or constraints is selected, and declares them in its [capability](/specification/draft/server/capability#vendor-data). No new definition is needed. The Python SDK does not support this path yet: it cannot declare a server's own objectives, constraints or vendor data keys, and it drops `vendorData` before the solver sees the input, so a server built with it serves the definition as it is, or you write your own definition.
+- **Several servers want the same extra constraint or objective on a base,** such as a limit on weekly hours: write it as a vendor part under your prefix, with its own cases, reading its own vendor data keys, and publish a lock under your prefix that pins it beside the base and the published parts. The specification's repository has one, [`com.example/max_hours_per_week`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/tree/main/examples/definitions/scheduling.shifts/constraints/com.example/max_hours_per_week/0.1.0). A part cannot change what the base's or another part's numbers mean: they never read its keys.
+- **No base fits the decisions,** because the plan has a different shape, or its numbers mean something different, such as an expected cost over uncertain demand where the base has one known demand: write your own base, its parts and a lock under your prefix, as this guide does for bin packing. A part cannot change what a base's numbers mean.
+
+A server never requires more input than its Problem Definition. A server that needs more reads it from a vendor data slot, for an objective or constraint of its own or for a vendor part that its definition pins.
+
+Every new definition version is built this way, even one with a single objective and no constraint, which is a base and one objective part. Clients and servers read the package assembled from the lock, and the definition's [digest](/specification/draft/problem-definitions#digest) is that of its lock. Only the [versions published whole](/specification/draft/problem-definitions#versions-published-whole) before the first release, as one package without a lock, are served without one.
+
+### Where each decision belongs
+
+Every question that comes up while writing a definition has one of three homes:
+
+| Home | What goes there | Example |
+| --- | --- | --- |
+| Core | What every problem needs, the same way everywhere | What a hard constraint means; how a violation is reported; how a missing `instanceId` is filled in |
+| This guide | A convention most problems should follow, though a definition may have a reason not to | An empty filter matches everything |
+| The definition | What only this problem knows | Which rule decides a nurse's rest after a night shift |
+
+When you are unsure, it belongs in the definition. Conventions move into this guide once several definitions share them, and into Core once every definition needs them.
+
+### Predictions and other computed data
+
+Every number a definition's Evaluator uses comes from the request: the input, the selection and the plan. Data that another program works out, such as a demand forecast, a distance matrix from a road network or a price from a pricing model, is computed before the request and sent as input, as [`routing.vehicles`](/problems/routing-vehicles-0-3) does for travel. The server does not compute it during the solve, because a number the server computes for itself cannot be checked: another server, or the same server a day later, would compute a different one.
+
+This does not limit a definition to certain data. What must be repeatable is how a plan is scored once the input is fixed, not the prediction behind the input. A forecast that is itself uncertain goes into the input in one of three forms:
+
+- **A distribution:** its family and parameters, such as a normal demand with a mean and a standard deviation per product. The Evaluator computes expected values and probabilities exactly from it.
+- **Quantiles:** demand at fixed probabilities, such as the 10th, 50th and 90th percentile.
+- **Scenarios:** a list of possible outcomes, each with a probability. Any forecasting method can produce them, so this is the most general form; an expected cost or a 99% target is then a sum over the list that anyone can recompute.
+
+Which form the input takes is part of what the definition's numbers mean, so a definition fixes one. An expected cost over a forecast is a different definition from the cost of one known demand; see [Bases](/specification/draft/problem-definitions#bases).
+
+Where the forecast comes from is outside the definition: a forecasting service, a tool the client calls first, or the customer's own figures. A server may offer such a calculation too, as a separate call whose answer the client sends back as input. Whether the forecast was accurate is measured later against what happened, not by the Evaluator: a definition checks that a plan is right for the forecast it was given.
+
+Large inputs, such as many scenarios or a full distance matrix, count against the server's [size limits](/specification/draft/server/capability#size-limits).
+
+### Choose an ID, a version and a folder
+
+A definition you publish yourself has a [vendor-prefixed ID](/specification/draft/problem-definitions#problem-definitions-and-instances): a reversed domain name you control, then a name, such as `com.example/bin-packing`. Plain IDs, such as `routing.vehicles`, are kept for base definitions published with the specification. A definition written from one server stays under that vendor's prefix until a second server can solve it without copying the first; see [the portability test](#the-portability-test).
+
+The base and the lock share the definition's ID. Each part's ID is the ID of the objective or constraint a client selects; parts you publish for your own base have [plain IDs](/specification/draft/problem-definitions#parts), such as `bin_capacity`, since the base is their namespace.
+
+The base, each part and the lock each have a version. Start them all at `0.1.0`. The version tells servers and clients [what changed](/specification/draft/basic/versioning#problem-definition-versions):
+
+- **Patch** (0.1.0 to 0.1.1): only wording, or new cases the unchanged modules pass. A part released again only for a new version of its base, its module, declarations and answers the same, is a patch too. Servers treat the two as the same definition.
+- **Minor** (1.0 to 1.1): only additions, such as an optional field whose absence keeps every earlier number, or a new objective. The definition check proves it by running the new Evaluator on the old cases. Before 1.0, a minor version may change anything.
+- **Major** (1.x to 2.0): anything. A new major version is a different definition, and a server may serve both.
+
+The lock's version moves at least as far as its pins: a part moved by a minor version moves the definition by at least a minor version.
+
+Each document has a folder, named by its ID and version, under one folder for the definition:
+
+```text
+com.example/bin-packing/
+  base/0.1.0/                             base.json, base.py, cases/
+  constraints/bin_capacity/0.1.0/         constraint.json, measure.py, cases/
+  constraints/all_items_packed/0.1.0/     ...and one folder per constraint
+  objectives/minimize_bins_used/0.1.0/    objective.json, cases/
+  0.1.0/                                  lock.json, combinations/, and the assembled definition.json, evaluator.py, cases/
+```
+
+The example keeps two scripts beside them: `make_cases.py` writes the cases and `build.py` writes `base.json`, each part's document and `lock.json`.
+
+## Write the base and parts
+
+The base, `base.json`, is a [`BasePackage`](/specification/draft/schema#basepackage): the input and solution schemas, a declaration for each input field, rule and metric, the combined objective forms in its own terms, the agreement tolerances, and its module and cases. Each constraint part, `constraint.json`, is a [`ConstraintPackage`](/specification/draft/schema#constraintpackage), and each objective part, `objective.json`, an [`ObjectivePackage`](/specification/draft/schema#objectivepackage): the declaration of one constraint or objective, the base versions it is written for, what it adds to the input, and its module and cases. The lock, `lock.json`, pins one version of each. Each declaration states its meaning in words and its unit; the [schema reference](/specification/draft/schema#basepackage) gives every field. You never write `definition.json`: `ocp-definition assemble` builds it from the lock.
+
+Write the documents with a script rather than by hand: the example's [`build.py`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/examples/definitions/bin-packing/build.py) uses the SDK's `ocp_sdk.authoring` helpers and runs anywhere the SDK is installed.
+
+Write the modules as you write the prose, and the cases with them: the modules settle what each number means, and the cases test them.
+
+<Steps>
+  <Step title="Write the input and solution schemas">
+    Start from the decisions. A solution holds them: which items go in which bin, which vehicle serves which visit and in what order, which nurse works which shift. Include the decisions a server makes about time, such as arrival times, when the plan depends on them; a client should not have to recompute what the server decided. Figures the plan implies, such as each product's order quantity per week, belong in the solution too, because they are what people act on.
+
+    Everything else is input: data about the world that a client sends. If a server may fetch some of it, such as road distances, make it input anyway. A client that has it sends it, and a server that fetches it returns what it added, so that anyone can evaluate the plan later with the same numbers. Data keyed by input IDs, such as a cost per vehicle, goes in the input beside the things it describes.
+
+    The base holds the input every request has, and any field that more than one part reads; a field only one part reads belongs to that part, which adds it as an optional field. In bin packing the base's input is the bin capacity and the items, each with an ID and a weight; the solution is a list of bins, each listing its items. Only `all_items_packed` reads the currency and each item's penalty for being left unpacked, so that part adds them:
+
+{/* include: examples/definitions/bin-packing/com.example/bin-packing/constraints/all_items_packed/0.1.0/constraint.json#/input */}
+```json constraint.json#/input
+{
+  "fields": [
+    {
+      "path": "/currency",
+      "schema": {"type": "string", "pattern": "^[A-Z]{3}$"}
+    },
+    {
+      "path": "/items/-/unpackedPenalty",
+      "schema": {"type": "number", "minimum": 0}
+    }
+  ],
+  "vendorData": [],
+  "requires": [],
+  "requiresWhenSoft": []
+}
+```
+{/* end include */}
+
+    `build.py` writes the schemas as JSON Schema, and wraps the base's input schema in the SDK's `with_vendor_data`, which adds the vendor data slot to every object in it. A part's field whose schema is an object, or a list of objects, needs the slot too: wrap that field's schema in `with_vendor_data` as well. The definition check refuses an input schema without the slots.
+
+    A schema needs no `$id`. If you give it one, use a URL on a domain you control.
+  </Step>
+
+  <Step title="Declare every input field">
+    `inputFields` lists every field of the input, nested ones included: `/items/-/weight` names the weight of every item. The base declares its fields and each part the fields it adds. Each entry gives the field's meaning in words, its unit, and what its absence or emptiness means. The SDK's `input_field` writes one entry. Give it `when_absent` and the field is optional; leave it out and the field is required. A required field never lists selections in `requiredBy`.
+
+    For every optional field and parameter, state what absence means, and for every list or object what an empty value means:
+
+    - An empty list of items means none: no items, no visits, no requests.
+    - An empty filter, one with no conditions, matches everything. A scope `{nurseIds: [], grades: []}` applies to every nurse.
+    - Use a parameter's `whenAbsent` when absence means something a schema `default` cannot say, such as "every vehicle".
+
+    Two patterns cause trouble and should be avoided:
+
+    - **A field whose absence means "now".** A planning start date left out to mean today makes the same request mean different things on different days. Make the field required, or derive it from other input.
+    - **A field that is required only inside an optional list.** If a list is optional but its items need a field, the field is required in every item whenever the list is sent. State it in the item schema's `required`, not in prose.
+
+    Some input is needed only for some selections: service times only when a constraint on working hours is selected. Make the field optional, say what its absence means, and list what requires it in `requiredBy`. A field that a constraint needs only when selected soft goes in `requiredWhenSoft` instead. A part that needs one of the base's optional fields lists it in its `requires` or `requiresWhenSoft`. An item's penalty for being left unpacked is one, declared by `all_items_packed`:
+
+{/* include: examples/definitions/bin-packing/com.example/bin-packing/constraints/all_items_packed/0.1.0/constraint.json#/inputFields/1 */}
+```json constraint.json#/inputFields/1
+{
+  "path": "/items/-/unpackedPenalty",
+  "description": "What leaving the item out of every bin costs.",
+  "unit": {"fromInput": "/currency"},
+  "presence": "optional",
+  "requiredBy": [],
+  "requiredWhenSoft": ["all_items_packed"],
+  "whenAbsent": "0: leaving the item unpacked costs nothing. A soft all_items_packed requires a penalty on every item.",
+  "whenEmpty": null
+}
+```
+{/* end include */}
+
+    A server's [input schema](/specification/draft/server/input-schema) for a selection then requires the field, and lists it in `requiredFields`.
+
+    The declaration is all the refusal needs: whenever a selection it names is made, the assembled Evaluator reports `MISSING_REQUIRED_DATA` at every item the field's path reaches that lacks the field, from the declaration alone, so `all_items_packed`'s module has no code for it. A part's module checks the data a selection needs, in `check_needed_data`, only where a declaration cannot say it, such as a field that an open enum value requires ([Modules](/specification/draft/problem-definitions#modules)).
+
+    Then write a case that shows it: for each selection a field's `requiredBy` or `requiredWhenSoft` names, the definition check asks for a case that selects it (as soft, for `requiredWhenSoft`), leaves the field out, and expects `MISSING_REQUIRED_DATA` at the field, as `penalty-missing-when-soft` does. The Evaluator refuses such an input without the case; the case is the input [conformance](/develop/conformance) sends a server to check that it refuses it too.
+
+    Conditions the schema can express belong in the schema. "At least one vehicle has a fuel rate above 0" is JSON Schema's `contains`, in the per-selection input schema, so a client can check it before calling. Conditions between parts of the input, such as a scope naming a requirement set that must exist, cannot be written in JSON Schema: write them as input checks in a module, and report them with Core's issue codes, `UNKNOWN_REFERENCE` for a name that points nowhere and `MISSING_REQUIRED_DATA` for data the selection needs and the input lacks.
+  </Step>
+
+  <Step title="Name rules, objectives, constraints and metrics by their usual meaning">
+    Each [term](/specification/draft/problem-definitions#the-role-of-each-term) has one role:
+
+    - A **rule** is what makes output a solution of this problem at all, or what an input field means when sent. The base lists it in `rules`. Keep the list short: anything a reasonable client might want to turn off is a constraint. Bin packing has two: bins name only known items, and an item is in at most one bin.
+    - A **constraint** can be satisfied. Hard means every feasible solution satisfies it; soft means its penalty is traded off against the objectives. Each is a constraint part.
+    - An **objective** is a goal a server optimizes, and names the metric it optimizes and its direction. Each is an objective part. "As early as possible" has no satisfied state, so it is an objective, even if it feels like a rule.
+    - A **metric** is a number the Evaluator computes. The base defines the metrics of the plan as a whole, and a part defines any metric only it computes, such as `all_items_packed`'s `unpacked_penalty`. If a server only measures something and never trades it off, it is a metric, not a soft constraint.
+
+    **A rule or a constraint.** A broken rule makes a plan invalid: no selection turns it off, makes it soft or prices it. A constraint can be left out of the selection or selected soft with a weight, and its violation is located where it happens. The two also cost different versions: a new rule changes the base, which every lock that pins it inherits, and from 1.0 that is a major version; a new constraint is a part pinned beside the others, a minor version; and moving a condition between the two later is breaking ([Problem Definition versions](/specification/draft/basic/versioning#problem-definition-versions)). So put a new condition a client might want off in a part, and keep in the base only what holds for every plan of the problem, such as an item being in at most one bin.
+
+    A number that is a probability, such as a service level or a chance constraint, still needs one value that every evaluator computes. Compute it exactly: from a distribution given in the input, or over scenarios the client sends in the input. A seed alone does not make a sampled number repeatable across languages and library versions, and sampling noise can exceed any sensible tolerance. Sample only if the definition pins its own generator algorithm and the draws, or ships the draws in the package, so that every evaluator computes the same number. The same holds for an expected value, such as an expected cost over uncertain demand. Say in the description whether quantities are whole units or continuous, and whether a distribution is truncated: each choice changes the numbers.
+
+    A metric's formula depends only on the input, the solution and its own parameters. If the number changes with what else is selected, make the difference a parameter, shown in the result, or a separate metric.
+
+    A constraint says how its violation is measured and [where it is located](/specification/draft/problem-definitions#constraints). Most violations have a place: a bin over capacity, an item left unpacked. A limit on the plan as a whole, such as the number of bins, is located at the part of the solution it counts, and the constraint's `location` says so. A parameter may be required with no default: `max_bins` takes its `limit` from the client, and a selection without one is refused. The `max_bins` part declares it, and the assembled `definition.json` lists it with `definedBy` naming the part, so that conformance judges a server on it under that name:
+
+{/* include: examples/definitions/bin-packing/com.example/bin-packing/0.1.0/definition.json#/constraints/2 */}
+```json definition.json#/constraints/2
+{
+  "id": "max_bins",
+  "description": "The solution uses at most `limit` bins. The violation is the number of bins over the limit.",
+  "unit": "1",
+  "tolerance": {"relative": 0, "absolute": 0},
+  "parametersSchema": {
+    "type": "object",
+    "properties": {
+      "limit": {"type": "integer", "minimum": 0}
+    },
+    "required": ["limit"],
+    "additionalProperties": false
+  },
+  "parameterFields": [
+    {
+      "name": "limit",
+      "unit": "1",
+      "whenAbsent": null,
+      "description": "The most bins the solution may use. Required: there is no default."
+    }
+  ],
+  "location": "The plan as a whole: the list of bins, /solution/bins, with the number of bins over the limit.",
+  "penalty": null,
+  "satisfiedWithin": 0,
+  "definedBy": {"kind": "constraint", "id": "max_bins", "version": "0.1.0"}
+}
+```
+{/* end include */}
+
+    **Units.** Fix the unit where the world has one: meters, seconds, kilograms. Let the client convert. Where the unit varies with the business, such as currency or a product's unit of volume, take it as input and point to it with `{"fromInput": "/currency"}`. When the field that holds the unit is optional, its `whenAbsent` says what an absent unit means, such as "an arbitrary unit, the same throughout the input". Write a rate as a currency and a per-unit, `{"currency": "KRW", "per": "d"}`. UCUM's year `a` is 365.25 days and its month `mo` 30.4375 days; a business year of 365 days is `365.d`, and a 30-day month `30.d`. A coefficient has unit `1`; say in its description what it weighs. The rules are in [Units](/specification/draft/problem-definitions#units).
+
+    **Several objectives.** The Core form, a weighted sum, needs scales when objectives have different units: 1 bin and 1 kilogram are not comparable. Give each such objective a `scale` parameter, as both bin packing objectives have. Say whether your definition requires scales, in which case servers enforce it in their selection schemas, or only recommends them, in which case servers list them as recommended fields with their default. A client obtains scales by evaluating a plan it already has.
+
+    An objective is selected at most once. When a client needs one goal several times over, such as the cost of several fixed contracts, take them as a list in the input or in the objective's parameters, and let one objective sum them.
+
+    If the problem ranks its goals, first the number of vehicles and only then the distance, the client ranks them in its selection: every definition built from a lock offers Core's `lexicographic` form beside the weighted sum, a list value compared item by item, and the base describes both in its own terms in `combinedObjectiveForms`. Several existing schedulers use a ladder of weights such as 100000, 10000, 1000 to mimic a ranked order; ranks say what they mean without depending on the data never crossing the gaps. The example's `ranked` case packs every item first and only then uses few bins. See [Combined objective](/specification/draft/problem-definitions#combined-objective) and [Ranked objectives](/specification/draft/server/solve#ranked-objectives).
+
+    **Repairing a plan.** Repairing an existing plan after something changes, such as a nurse calling in sick, is a solve like any other. Put the baseline plan and anything pinned in place in the input, and offer an objective that minimizes changes against the baseline. No special operation is needed, and the result is checked like any other.
+  </Step>
+
+  <Step title="Write the modules">
+    The reference Evaluator settles what each number means, and it is assembled from the modules of the base and the parts. The base's module, `base.py`, checks the input and the rules and computes the base's metrics; each constraint part's module, `measure.py`, measures its violation, where it is located and, for a soft instance, its penalty; an objective part needs no module when the base computes its metric, as both bin packing objectives do. [Modules](/specification/draft/problem-definitions#modules) lists what each module may define. The modules use the Python standard library only, and never need a JSON Schema validator: requests reach them only after the schemas have been checked.
+
+    The example's [`max_bins` module](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/examples/definitions/bin-packing/com.example/bin-packing/constraints/max_bins/0.1.0/measure.py) locates its violation at the list of bins:
+
+{/* include: examples/definitions/bin-packing/com.example/bin-packing/constraints/max_bins/0.1.0/measure.py#L5-L8 */}
+```python measure.py
+def measure(view, parameters):
+    over = len(view.solution["bins"]) - parameters["limit"]
+    locations = [{"path": "/solution/bins", "amount": over}] if over > 0 else []
+    return {"violation": max(over, 0), "locations": locations}
+```
+{/* end include */}
+
+    Assembled, the Evaluator is a program, `evaluator.py`, run as the `command` `definition.json` names, in the package folder: it reads one `EvaluatorRequest` on standard input and writes one `EvaluatorResponse` on standard output. What it receives, what it checks and what it answers in each situation are in [Packages](/specification/draft/problem-definitions#packages) and [Responses by situation](/specification/draft/problem-definitions#responses-by-situation). Without a solution, it checks the input and the selection, as validate does; with one, it checks the rules and measures everything.
+
+    A base may also list every solution of a small input, in `solutions(view)`, so that the definition check can confirm a case that states its input admits no plan ([Cases that admit no plan](/specification/draft/problem-definitions#cases-that-admit-no-plan)). It lists every solution or the module does not define it: never a sample, such as one plan per route order when arrival times can take any value, since a plan left out could refute what the case states. Without it, such a case gives the reason no plan exists in words. Bin packing has no such case.
+
+    Numbers are measured on the solution as returned. If a server rounds a value, such as a quantity held exactly at a limit, it rounds before checking, and towards keeping the constraint; a plan that ends a hair over a hard limit is a broken plan. A limit a server can only check, not steer its search by, still has to hold on every plan it returns as `feasible` or `optimal`; a plan that breaks it comes back as `unknown`. Offer the quantity it limits as a metric too, so a client can see how close a plan comes.
+  </Step>
+
+  <Step title="Write the cases">
+    Each case is a worked request and the response the Evaluator must give: a name, its layer (`problem_definition_input` or `problem_definition_evaluation`), where it comes from, a request, and the expected response. Cases belong where what they test is defined ([Cases of a base or part](/specification/draft/problem-definitions#cases-of-a-base-or-part)):
+
+    - **A base's or a part's cases**, each a [`PackageCaseFile`](/specification/draft/schema#packagecasefile) in its `cases/` folder, select nothing or only that part, and expect only what it defines: validity, issues, its own metrics and its constraint's evaluations, never the combined objective.
+    - **The lock's combination cases**, each a [`ProblemDefinitionCaseFile`](/specification/draft/schema#problemdefinitioncasefile) in `combinations/` beside it, select two parts or more and expect the whole response, the combined objective included. Every part is in at least one. A definition with a single part needs none.
+
+    The assembled package keeps every case of the base, the parts and the lock in one `cases/` folder, by file name, so a case's file name is used once in the whole definition: begin a part's case names with the part's name, as the example's `max-bins-without-limit.json` does.
+
+    A few things every expected response follows:
+
+    - **Metrics** come in the order `definition.json` lists them: the base's, then each objective part's, then each constraint part's, each in the lock's order. A base's or a part's case lists only its own, in that order.
+    - **Paths** are JSON Pointers into the request: `/input/items/2/weight` in the input, `/solution/bins/0` in the plan, and `/constraints/0/parameters/limit` in the selection, with no `/selection` before it.
+    - **A parameter with a default** is written out in a case's request, because a case holds the applied selection.
+    - **A parameter its schema refuses**, such as `max_bins` without its `limit`, is `UNSUPPORTED_SELECTION` at the parameter, `/constraints/0/parameters/limit`: the schemas give it, and the Evaluator is not run. An input that breaks the input schema is `INVALID_DATA` at the place.
+
+    The combination case with three bins and `max_bins` limited to 2 expects:
+
+{/* include: examples/definitions/bin-packing/com.example/bin-packing/0.1.0/combinations/too-many-bins.json#/expected */}
+```json too-many-bins.json#/expected
+{
+  "valid": true,
+  "combinedObjective": 0.5,
+  "metrics": [
+    {"id": "bins_used", "value": 3, "reason": null},
+    {"id": "packed_weight", "value": 18, "reason": null},
+    {"id": "max_bin_load", "value": 7, "reason": null},
+    {"id": "unpacked_items", "value": 0, "reason": null},
+    {"id": "unpacked_penalty", "value": 0, "reason": null}
+  ],
+  "constraints": [
+    {
+      "instanceId": "max_bins",
+      "violation": 1,
+      "penalty": null,
+      "locations": [
+        {"path": "/solution/bins", "amount": 1}
+      ],
+      "reason": null
+    }
+  ],
+  "issues": []
+}
+```
+{/* end include */}
+
+    Compute the expected responses from the prose by an independent method, by hand, in a spreadsheet, or with a brute-force or other program, and let the Evaluator confirm them. Never take them from the solver your server will use: a case copied from the solver's or the Evaluator's output tests nothing, and an independent value is what lets a case catch the server's own bugs. Add a case for each choice you make in words:
+
+    - each rule, with a solution that breaks it;
+    - each constraint, with a solution that violates it and the locations you expect;
+    - each optional field, with an input that leaves it out;
+    - each selection that requires a field, with an input that leaves the field out;
+    - each empty list or filter, with an input that sends it empty;
+    - each part together with others, with soft and hard instances, and a ranked selection.
+
+    The example's `make_cases.py` writes its 25 cases, 20 of the base and its parts and 5 combination cases; run it after any change:
+
+    ```bash
+    uv run python make_cases.py
+    ```
+  </Step>
+
+  <Step title="Seal and assemble">
+    Every file is pinned by its digest: each base and part lists its module and cases with the SHA-256 of their exact bytes, and the lock pins the base and each part by the SHA-256 of the document's RFC 8785 form, its combination cases by their bytes, and the assembler that builds the definition. The lock's own digest, computed the same way, is the definition's [digest](/specification/draft/problem-definitions#digest), so one digest pins everything the definition means. `build.py` writes the documents with their digests empty; `ocp-definition seal` fills them in:
+
+    ```bash
+    uv run python build.py
+    uv run ocp-definition seal
+    ```
+
+    ```text
+    wrote the base, 2 objective parts, 3 constraint parts and the lock of com.example/bin-packing 0.1.0; next: ocp-definition seal, then ocp-definition assemble
+    sealed com.example/bin-packing/base/0.1.0/base.py
+    sealed com.example/bin-packing/base/0.1.0/base.json (cases)
+    sealed com.example/bin-packing/constraints/all_items_packed/0.1.0/measure.py
+    sealed com.example/bin-packing/constraints/all_items_packed/0.1.0/constraint.json (cases)
+    sealed com.example/bin-packing/constraints/bin_capacity/0.1.0/measure.py
+    sealed com.example/bin-packing/constraints/bin_capacity/0.1.0/constraint.json (cases)
+    sealed com.example/bin-packing/constraints/max_bins/0.1.0/measure.py
+    sealed com.example/bin-packing/constraints/max_bins/0.1.0/constraint.json (cases)
+    sealed com.example/bin-packing/objectives/maximize_packed_weight/0.1.0/objective.json (cases)
+    sealed com.example/bin-packing/objectives/minimize_bins_used/0.1.0/objective.json (cases)
+    sealed com.example/bin-packing/0.1.0/lock.json: base com.example/bin-packing 0.1.0
+    sealed com.example/bin-packing/0.1.0/lock.json: objective minimize_bins_used 0.1.0
+    sealed com.example/bin-packing/0.1.0/lock.json: objective maximize_packed_weight 0.1.0
+    sealed com.example/bin-packing/0.1.0/lock.json: constraint bin_capacity 0.1.0
+    sealed com.example/bin-packing/0.1.0/lock.json: constraint all_items_packed 0.1.0
+    sealed com.example/bin-packing/0.1.0/lock.json: constraint max_bins 0.1.0
+    sealed com.example/bin-packing/0.1.0/lock.json: assembler
+    sealed com.example/bin-packing/0.1.0/lock.json (cases)
+    ```
+
+    Then [assemble](/specification/draft/problem-definitions#assembly) the package beside the lock: `definition.json`, which names the lock and its digest, one `evaluator.py` built from the modules, and every case:
+
+    ```bash
+    uv run ocp-definition assemble com.example
+    ```
+
+    ```text
+    ✓ com.example/bin-packing/0.1.0: assembled
+    ```
+
+    Run `make_cases.py`, `build.py`, `seal` and `assemble com.example` again after any change to a document, a module or a case. Modules and cases are pinned by their exact bytes, so publish them as they are; documents are pinned by their RFC 8785 form, so their indentation and member order do not change a digest.
+
+    Try the assembled Evaluator on one case, three bins with `max_bins` limited to 2:
+
+    ```bash
+    cd com.example/bin-packing/0.1.0
+    python3 -c "import json; print(json.dumps(json.load(open('cases/too-many-bins.json'))['request']))" \
+      | python3 evaluator.py
+    cd -
+    ```
+
+    It answers with every metric, and `max_bins` violated by 1 at `/solution/bins`.
+  </Step>
+
+  <Step title="Run the definition check">
+    Give the [definition check](/specification/draft/problem-definitions#the-definition-check) the lock's folder, wherever it is:
+
+    ```bash
+    uv run ocp-definition check com.example/bin-packing/0.1.0
+    ```
+
+    ```text
+    ✓ com.example/bin-packing 0.1.0 (com.example/bin-packing/0.1.0)
+      25 cases (18 problem_definition_evaluation, 7 problem_definition_input); 21 run through the Evaluator, 4 confirmed by the schemas alone
+      coverage: rules broken 2/2; constraints violated 3/3; added issue codes reported 0/0; metrics computed 5/5; objectives measured 2/2; optional fields left out 2/2; required fields refused 1/1
+    ✓ com.example/bin-packing/0.1.0/lock.json: digests, assembly, cases and input rules hold
+    ```
+
+    The first part checks the assembled package: that the document and the cases match their schemas, that every file matches its digest, that every input object has its vendor data slot, that the Evaluator gives every case its expected response, and that adding vendor data changes no answer. The coverage line counts what the cases exercise: every rule broken, every constraint violated, every added issue code reported, every metric computed, every objective measured, every optional field left out, and every field a selection requires refused when it is missing. A package with something uncovered fails, and the check names what is missing.
+
+    The second part checks the lock: every module, case and pin matches its digest, assembling the lock again gives the same package, each base's and part's cases pass on what it defines and select nothing else, each part adds only optional fields, and the combination cases cover every part. A definition without a lock passes only when it is one of the [versions published whole](/specification/draft/problem-definitions#versions-published-whole) before the first release.
+
+    The check needs the Evaluator's `command` on the path, such as `python3`. Given the folder above your definition, it checks every base, part and lock under it, with the version bumps between them, and every package, which must sit at `<id>/<version>/`:
+
+    ```bash
+    uv run ocp-definition check com.example   # every base, part, lock and package under com.example/
+    ```
+
+    `ocp-definition check` is the Python SDK's form of the specification repository's `scripts/check-definitions.mjs` and `scripts/packages.py check`, which check every definition published with the specification; they give the same verdicts, and `ocp-definition check` needs neither the specification checkout nor Node.js.
+  </Step>
+
+  <Step title="Read it as others will">
+    The check says that a definition holds together, not that its words say what you mean. Read it as someone who has not seen the files:
+
+    ```bash
+    uv run ocp-definition view com.example/bin-packing/0.1.0
+    ```
+
+    It opens a page made from the package: the base, the constraints, the objectives and the lock, each alone, then the whole definition, with every constraint next to a case that breaks it. The page is one file that needs no network, so you can send it to the people whose problem it describes and ask what is wrong or missing; `--out FILE` writes it where you choose.
+  </Step>
+</Steps>
+
+## The portability test
+
+A definition is written by people who know what can be solved, so methods shape it. Before publishing, ask of each choice: could another method solve this definition without copying the first server? The same test decides what is a rule and what a constraint, and what an absent value means: what a second implementation would choose, not what today's engine happens to apply. Where today's engine differs, its capability accepts only the values it supports, and says so in `limitations`. Whole units of stock pass, since they are a fact of the business. A weight rounded to an integer because one solver needs integers fails; state what the weight means and let a server that needs integers scale internally. A definition that fails the test can still be used, as a definition specific to one server under its vendor's prefix.
+
+## Publish it
+
+A definition needs no registry to be used: a server serves its schemas, digest and lock in its capability, and a client checks a copy against that digest. Publishing it to a [registry](/develop/registry) lets others find it and fetch the exact package.
+
+Commit the definition's folder, with the base, the parts, the lock and the package assembled beside it, to a public git repository and push it. The registry records the repository, the commit and the lock's folder, and reads every file of the package there before it lists the definition, after you prove you control the namespace (`com.example` is proven through `example.com`). It stores the documents the lock pins beside the package, each checked against its digest, and accepts a new definition version only with its lock. The publishing tool is not public yet, so for now share the definition from your own repository: with a clone of it, `ocp-definition sync` copies the package into a server or a client, as below.
+
+## Serve it
+
+A server serves a copy of the package, never edited by hand. `ocp-definition sync` copies it from a package folder, a specification checkout, or a registry, and records where it came from. `ocp-definition init` made this copy already; run it again after any change to the package:
+
+```bash
+uv run ocp-definition sync . com.example/bin-packing@0.1.0 bin-packing
+```
+
+```text
+copied com.example/bin-packing@0.1.0 (digest sha256 4a06799f183c) from .
+```
+
+Run the same command with `--check` in your tests: it exits 1 when the copy no longer matches its source.
+
+The example's [`server.py`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/examples/definitions/bin-packing/server.py) packs by first fit decreasing, with the SDK doing everything around it, as [Build a server](/develop/build-server) explains step by step. Start it over HTTP, and in a second terminal run the [conformance runner](/develop/conformance), which sends your own cases to it and judges each part on what it defines:
+
+```bash
+uv run python server.py --http 8765
+```
+
+```bash
+cd ../conformance
+uv run ocp-conformance --http http://127.0.0.1:8765 --definition ../bin-packing/bin-packing/0.1.0
+```
+
+```text
+Result: every check passed or does not apply.
+```
+
+The `ranked` case does not apply to this server, since its capability lists only the weighted sum among its combined objective forms. A definition is ready to share when a second server, written without copying the first, passes too: that is [the portability test](#the-portability-test).
+
+## Call it and check the answer
+
+A client keeps its own copy of the definition and checks every answer against it. For a definition in a registry, it fetches the package from there, checking every file against its digest:
+
+```bash
+uv run ocp-definition fetch https://registry.example.com com.example/bin-packing@0.1.0 --into definitions
+```
+
+```text
+fetched com.example/bin-packing@0.1.0 into definitions/com.example/bin-packing/0.1.0 (digest sha256 4a06799f183c5b6cc8d1a004890bab6146b39ff5d6e133ed541b7c82b13c9b1b)
+```
+
+In code, `ocp_sdk.registry.fetch_definition(registry, "com.example/bin-packing", "0.1.0", "definitions")` does the same. For a definition that is in no registry, copy it from the package folder instead:
+
+```bash
+uv run ocp-definition sync . com.example/bin-packing@0.1.0 definitions/com.example/bin-packing
+```
+
+The example's [`client.py`](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/examples/definitions/bin-packing/client.py) solves one problem, finds its copy of the definition the server names, and runs the Evaluator on the result:
+
+```python client.py
+package = definition_for(capability, definitions)  # your copy, checked against the digest the server serves
+report = client.verify(result, package, request)
+print("every number confirmed" if report.ok else report.contradicted)
+```
+
+```bash
+uv run python client.py http://127.0.0.1:8765 definitions
+```
+
+```text
+feasible 43.0 {'bins': [{'items': ['f', 'd']}, {'items': ['a', 'c']}, {'items': ['b', 'e']}]}
+every number confirmed
+```
+
+[Call a server](/develop/call-a-server) shows every operation a client uses, and what to do when a number does not match.
+
+## Using a base definition
+
+A base definition is served the same way, copied from the specification:
+
+```bash
+uv run ocp-definition sync ../optimizationcontextprotocol routing.vehicles@0.3.0 routing_server/routing.vehicles
+```
+
+[Build a server](/develop/build-server) builds a server for [`routing.vehicles`](/problems/routing-vehicles-0-3) from there. When your server needs data the definition does not have, it reads a key of its own from a vendor data slot, such as `com.example/driver-breaks` on a vehicle, and declares it in its capability with the objective or constraint that reads it; the Python SDK does not support this yet, as [above](#use-a-base-definition-add-a-part-or-write-your-own) explains. When a second server wants the same key, it is a candidate for a vendor part that both pin, and then for a part published with the specification.
+
+### Add a part to a published definition
+
+A vendor part needs the published base and parts beside it. Copy the definition's folder from the specification, and put your part inside it and your lock next to it. With the specification's own example, a limit on weekly hours for [`scheduling.shifts`](/problems/scheduling-shifts-0-3):
+
+```bash
+cp -r ../optimizationcontextprotocol/problems/scheduling.shifts .
+cp -r ../optimizationcontextprotocol/examples/definitions/scheduling.shifts ../optimizationcontextprotocol/examples/definitions/com.example .
+```
+
+| Folder | What it is |
+| --- | --- |
+| `scheduling.shifts/base/`, `scheduling.shifts/constraints/min_rest/` and the others | The published base and parts, unchanged |
+| `scheduling.shifts/constraints/com.example/max_hours_per_week/0.1.0/` | The vendor part: its declaration, `measure.py` and cases |
+| `com.example/shifts-with-hours/0.1.0/` | The vendor definition: the lock that pins them all, its combination cases, and the package assembled from it |
+
+Then seal, assemble and check, as for a definition of your own:
+
+```bash
+uv run ocp-definition seal .
+uv run ocp-definition assemble com.example
+uv run ocp-definition check com.example/shifts-with-hours/0.1.0
+```
+
+To write your own, replace the part and the lock's entry for it. The part names the base it is written for and the versions it accepts, here `^0.3.0`, and reads its extra data from a [vendor data slot](/specification/draft/problem-definitions#vendor-data) under your prefix. A server built with the Python SDK serves the new definition like any other: its solver sees your part's keys whenever the part is selected.
+
+## Add a constraint of your own
+
+To add one constraint to the project from `init`, such as one that keeps two classes of item apart:
+
+1. **Measure it.** Write `com.example/bin-packing/constraints/<id>/0.1.0/measure.py`, starting from the one in `max_bins`. Keep the line `METRICS = {}` when the part adds no metric. To add one, give its function there and declare it in the part's `metrics`, as `all_items_packed` does for `unpacked_penalty`: `METRICS = {"unpacked_penalty": lambda view, parameters: {"value": unpacked_penalty(view), "reason": None}}`.
+2. **Declare it.** Add a `constraint(...)` entry in `build.py`. If the part reads a new input field, give the field's schema in `input` and its meaning in `inputFields`.
+3. **Write its cases** in `make_cases.py`: one plan that breaks the constraint, and one input without the field if the field is optional.
+4. **Add it to a combination case.** Every part must be in at least one.
+5. **Build and check** with `make_cases.py`, `build.py`, `seal`, `assemble com.example` and `check`, as above.
+6. **Serve it.** Sync the server's copy again, add `ConstraintOffer("<id>")` to the server's offer, and make its solver respect the constraint.
+
+Do not skip the last step. A server that does not offer the new constraint still passes conformance, because the runner reports that constraint's checks as `not applicable`.
+
+## Change it later
+
+Change a published version only by publishing a new one, and choose the kind of version by [what changed](/specification/draft/basic/versioning#problem-definition-versions). Make the change where it belongs: a new rule for `max_bins` changes what the part means, so it is a new minor version of that part, written beside the old one as `com.example/bin-packing/constraints/max_bins/0.2.0/`, and a new lock, `com.example/bin-packing/0.2.0/`, that pins it. `ocp-definition new-version` writes both beside the old ones, the lock first:
+
+```bash
+uv run ocp-definition new-version com.example/bin-packing/0.1.0 minor
+uv run ocp-definition new-version com.example/bin-packing/constraints/max_bins/0.1.0 minor --lock com.example/bin-packing/0.2.0
+```
+
+Edit the files of the new versions by hand: `build.py` and `make_cases.py` still write 0.1.0. Then seal and assemble again. `ocp-definition bump-check` says which version a change needs, for a part run through the new lock:
+
+```bash
+uv run ocp-definition bump-check com.example/bin-packing/constraints/max_bins/0.1.0 com.example/bin-packing/constraints/max_bins/0.2.0 --lock com.example/bin-packing/0.2.0
+```
+
+Given two lock folders, it compares the two definitions, and checks each base and part whose pin moved against the version the earlier lock pinned. The definition check on the folder above them all refuses a smaller version anywhere.
+
+Copy the old cases into the new version. A case kept as it was, or with only the entries of a metric the new version adds, still counts as the old case. When the base moves by a minor version before 1.0, the parts' ranges no longer take it, since `^0.1.0` takes only 0.1.x: release each part again with the new range, `^0.2.0`. One whose module and declarations stay the same is a patch when its cases are answered the same under the new base, which the check confirms by running each version under its own base.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Specification: Problem Definitions" icon="book" href="/specification/draft/problem-definitions">
+    What every definition must contain
+  </Card>
+  <Card title="routing.vehicles" icon="truck" href="/problems/routing-vehicles-0-3">
+    A complete base definition, with every case
+  </Card>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    Serve a definition with the Python SDK
+  </Card>
+  <Card title="Registry" icon="magnifying-glass" href="/develop/registry">
+    Publish a definition and find the servers that implement it
+  </Card>
+</CardGroup>

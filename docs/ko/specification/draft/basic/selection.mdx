@@ -1,0 +1,83 @@
+---
+title: "Selection"
+---
+
+selection은 서버의 [capability](/ko/specification/draft/server/capability)가 제공하는 것 가운데, 클라이언트가 최적화할 objective와 적용할 constraint를 고른 것입니다. validate, solve, evaluate는 문제와 함께 selection을 보내고, [get input schema](/ko/specification/draft/server/input-schema)는 selection만 보냅니다. objective와 constraint가 어디에서 오는지는 [Problem Definition과 Evaluator](/ko/learn/problem-definitions)에서 설명합니다.
+
+## 문제 필드
+
+`ValidateRequest`, `SolveRequest`, `EvaluateRequest`는 문제를 나타내는 필드를 똑같이 가집니다. 각 메시지에 이 필드가 바로 들어가며, 감싸는 객체는 없습니다.
+
+{/* fields: ValidateRequest SolveRequest EvaluateRequest */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"ValidateRequest"` \| `"SolveRequest"` \| `"EvaluateRequest"` | yes |  |
+| `solveId` | string | no | Chosen by the client; names this one solve. A solve ID always stands for the same request: a re-run is a new solve with a new ID. At least 1 character. |
+| `problemDefinition` | [`Reference`](/specification/draft/schema#reference) | yes | The Problem Definition, as the server's capability names it. The input follows it. |
+| `input` | [`JsonObject`](/specification/draft/schema#jsonobject) | yes | The problem's data, in the form the Problem Definition's input schema gives. |
+| `objectives` | array of [`ObjectiveSelection`](/specification/draft/schema#objectiveselection) | yes | The selected objectives, each with its weight and parameters. May be empty. |
+| `constraints` | array of [`ConstraintSelection`](/specification/draft/schema#constraintselection) | yes | The selected constraint instances, each hard or soft. |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+| `solveParameters` | [`JsonObject`](/specification/draft/schema#jsonobject) | yes | Settings for the server's search, in the form its `solveParametersSchema` gives; `{}` for none. Only in `SolveRequest` and `ValidateRequest`. |
+| `budget` | [`Budget`](/specification/draft/schema#budget) | yes | The requested upper limit on the server's search. Only in `SolveRequest` and `ValidateRequest`. |
+| `solution` | [`JsonObject`](/specification/draft/schema#jsonobject) | yes | The solution, in the form the Problem Definition's solution schema gives. Only in `EvaluateRequest`. |
+{/* end fields */}
+
+solve ID는 [Solve ID](/ko/specification/draft/basic#solve-id), `solveParameters`는 [Solve 매개변수](/ko/specification/draft/server/capability#solve-매개변수), `budget`은 [시간 예산](/ko/specification/draft/server/solve#시간-예산)에서 설명합니다.
+
+## 선택한 objective와 constraint
+
+{/* fields: Selection */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `objectives` | array of [`ObjectiveSelection`](/specification/draft/schema#objectiveselection) | yes | Selected objectives, their weights and parameters. May be empty: the solve then only has to satisfy the constraints. |
+| `constraints` | array of [`ConstraintSelection`](/specification/draft/schema#constraintselection) | yes | Selected constraint instances, each hard or soft. |
+{/* end fields */}
+
+selection에는 objective가 없어도 됩니다. 이때 solve에는 constraint만 남습니다. hard constraint는 지키고, soft constraint는 penalty를 최소화합니다. objective도 soft instance도 없으면 실행 가능한 계획은 모두 똑같이 좋으며, 계획의 combined objective 값은 더할 항이 없으므로 0입니다. 입력만 검사하거나 계획의 constraint만 측정하는 요청은 objective를 선택하지 않는 경우가 많습니다. objective가 하나 이상 필요한 서버는 `selectionSchema`에 이를 밝힙니다.
+
+선택한 objective는 capability가 선언한 objective 하나를 가리킵니다. 여기에 combined objective에서 쓸 가중치와, 선언의 `parametersSchema` 형식을 따르는 `parameters`를 함께 적습니다. 예를 들어 scale은 combined objective가 이 objective의 값을 나누는 값입니다. 서버는 클라이언트가 보내지 않은 scale이나 정규화를 스스로 정하지 않습니다. objective들의 크기를 비슷하게 맞추고 싶은 클라이언트는, 가지고 있는 계획을 [evaluate](/ko/specification/draft/server/evaluate)하거나 짧게 solve해서 objective 값을 얻은 뒤 그 값을 scale로 보냅니다.
+
+항을 어떻게 결합할지는 selection이 정합니다. `rank`가 없으면 [combined objective](/ko/specification/draft/problem-definitions#combined-objective)는 가중합입니다. 일부 objective를 다른 것보다 먼저 고려하려면 클라이언트가 [`rank`](/ko/specification/draft/server/solve#순위가-있는-objective)를 지정합니다. 이때 선택한 objective에는 가중치와 함께 다음 두 값이 있습니다.
+
+- `rank`는 1 이상의 정수이며, 작을수록 먼저 고려합니다.
+- `resolution`은 objective의 단위로 나타낸 0 이상의 수입니다. `rank`끼리 비교하기 전에 objective 값을 이 간격에 맞춰 내림하며, 0이면 내림하지 않습니다.
+
+`rank`가 하나라도 있는 selection은 `lexicographic`으로 결합합니다. 결합 결과는 사용한 `rank`마다 항목이 하나씩, `rank`가 커지는 순서로 들어 있는 목록입니다. `rank`는 연속하지 않아도 되므로, 10과 20을 쓰면 항목은 두 개입니다. 두 형식은 모두 Core의 것이며, lock으로 조립한 모든 Problem Definition이 둘 다 제공합니다. 서버는 자신이 계산하는 형식을 capability의 `combinedObjectiveForms`에 나열합니다. `lexicographic`을 계산하지 않는 서버는 `rank`가 있는 selection에 아래 표와 같이 `UNSUPPORTED_SELECTION`으로 답합니다.
+
+선택한 constraint는 capability가 선언한 constraint의 instance 하나입니다.
+
+- `instanceId`는 instance의 이름입니다. 이 값이 없으면 constraint의 `id`가 instance ID가 됩니다. 따라서 클라이언트는 한 constraint를 두 번 이상 선택할 때만 이 값이 필요합니다. 이는 선언이 `multipleInstances`를 허용할 때만 가능하며, instance 하나를 뺀 나머지에만 이름을 붙여도 됩니다.
+- `hardness`는 `hard` 또는 `soft`이며, 선언의 `supportedHardness` 중 하나입니다. 클라이언트는 이 값을 항상 직접 적습니다.
+- `weight`는 soft instance의 penalty에 붙는 가중치이며, soft instance에는 모두 가중치가 있습니다. 선언이 `weighted`가 아니면, selection 스키마가 받는 값 하나만 쓸 수 있습니다. hard instance에는 가중치가 없습니다.
+- `rank`는 `rank`를 쓰는 selection에만 있으며, soft instance의 penalty를 어느 `rank`에서 계산할지를 나타냅니다. hard instance에는 `rank`가 없습니다. Core의 hard instance 스키마에 `rank`가 없으므로, `rank`가 있는 hard instance는 유효한 Core 메시지가 아니며 `INVALID_REQUEST`로 거부됩니다. `weight`가 있는 hard instance도 마찬가지입니다.
+- `parameters`는 한도 같은 constraint의 매개변수를 선언의 `parametersSchema` 형식으로 담습니다. 빠진 매개변수에는 Problem Definition의 기본값이 적용됩니다. 어느 간호사나 어느 차량에 적용할지 같은 적용 대상은, Problem Definition이 제공하는 경우 매개변수의 하나입니다.
+
+한 selection 안에서 objective ID는 한 번만 나올 수 있고, instance ID는 서로 달라야 합니다. 둘 중 하나를 어긴 요청은 결과에 `DUPLICATE_ID` [issue](/ko/specification/draft/basic#issue)를 받습니다. 경로는 `/objectives/1`이나 `/constraints/3`처럼 두 번째 항목을 가리킵니다. `rank`를 쓰는 selection에서는 선택한 모든 objective에 `rank`와 `resolution`이 있고, 모든 soft instance에 `rank`가 있습니다. 잘못마다 issue와 경로가 하나씩 정해져 있습니다.
+
+| 잘못 | Issue | 경로 |
+| --- | --- | --- |
+| `rank`를 쓰는 selection에서 objective의 `rank`나 `resolution`, 또는 soft instance의 `rank`가 빠짐 | `UNSUPPORTED_SELECTION` | 값이 빠진 항목. 예: `/objectives/1`, `/constraints/2` |
+| `rank`를 쓰지 않는 selection에서 objective에 `resolution`이 있음 | `UNSUPPORTED_SELECTION` | 해당 필드. 예: `/objectives/0/resolution` |
+| capability에 `lexicographic`이 없는 서버에 `rank`를 쓰는 selection을 보냄 | `UNSUPPORTED_SELECTION` | 요청에 처음 나오는 `rank`. 예: `/objectives/0/rank` |
+| hard instance에 `rank`가 있음 | `INVALID_REQUEST`. Core 스키마를 어기므로 실패입니다 | `/constraints/0` 같은 항목. JSON Schema 검증기가 객체에 허용되지 않은 멤버를 보고하는 위치입니다. `/constraints/0/rank`처럼 그 안쪽 경로도 일치하는 것으로 봅니다([Conformance](/ko/specification/draft/conformance#검사-판정-방법)) |
+| capability가 제공하지 않는 objective나 constraint | `UNSUPPORTED_SELECTION` | 해당 ID. 예: `/objectives/0/id` |
+
+이 규칙과 표의 경로, 그리고 [Validate](/ko/specification/draft/server/validate#규칙)가 요청을 검사하는 두 단계는 Problem Definition이 아니라 프로토콜이 정합니다. 프로토콜 버전 `2026-12-31`에서 서버가 제공하는 모든 Problem Definition에 적용되며, `scheduling.shifts` 0.2.0처럼 이전 프로토콜 버전용으로 공개된 것도 예외가 아닙니다. 서버는 Problem Definition의 검사보다 이 규칙을 먼저 검사합니다. 이전 프로토콜 버전용으로 작성된 Evaluator가 이런 요청에 다르게 답하면 여기의 규칙이 우선합니다. 예를 들어 `scheduling.shifts` 0.2.0의 Evaluator는 반복된 objective에 `UNSUPPORTED_SELECTION`으로 답합니다.
+
+킬로미터당 비용 같은 문제 데이터는 selection이 아니라 `input`에 넣습니다. 서버는 selection을 무시하거나, hard constraint를 가중치로 완화해서는 안 됩니다(MUST NOT).
+
+## 적용된 selection
+
+selection을 적용한 결과는 모두 그 selection을 `appliedSelection`으로 돌려줍니다. 여기에는 실제로 쓴 가중치와 매개변수가 모두 들어 있습니다. soft instance의 가중치는 항상 숫자입니다. `parameters`에는 클라이언트가 보낸 값이든 Problem Definition의 기본값으로 채운 값이든, 매개변수마다 적용한 값이 들어 있습니다.
+
+## 기본값
+
+기본값은 종류마다 정하는 주체가 하나입니다.
+
+- **값이 없을 때의 의미**는 Problem Definition이 정합니다. 입력 필드의 `whenAbsent`나 스키마 기본값, 매개변수의 기본값이 여기에 속합니다. 이 의미는 모든 서버에서 같습니다. 서버는 이 의미를 바꿔서는 안 됩니다(MUST NOT). 서버의 capability는 받는 값의 범위를 좁힐 수만 있습니다.
+- **클라이언트가 고르는 것**은 요청에 적습니다. 어떤 objective와 constraint를 쓸지, 각 constraint가 hard인지 soft인지, soft instance의 가중치, `lexicographic`에서 쓰는 각 `rank`와 `resolution`이 여기에 속합니다. 서버는 이 값을 대신 채워서는 안 됩니다(MUST NOT). 이 규격이 정하는 기본값은 하나뿐입니다. `instanceId`가 없으면 constraint의 `id`를 씁니다.
+- **서버가 탐색하는 방법**은 서버가 정합니다. solve 매개변수의 기본값은 서버의 capability에 있고, 실제로 쓴 값은 결과의 `provenance`에 나옵니다.
+
+이 밖에는 서버가 스스로 아무것도 채워서는 안 됩니다(MUST NOT). 클라이언트가 선택하지 않은 constraint, scale, 더 큰 시간 예산, 입력 값 등이 모두 그렇습니다. 선택하지 않은 것은 적용되지 않습니다. 결과의 적용된 selection에는 적용한 값이 모두 나옵니다. 매개변수 스키마가 정한 매개변수 기본값도 값으로 적힙니다. 다만 "모든 제품"처럼 Problem Definition이 값이 없을 때의 의미를 말로 정한 매개변수는 빠진 채로 둡니다. 그 의미는 Problem Definition의 `whenAbsent`이며, 모든 서버에서 같습니다. capability의 `suggestedSelection`은 클라이언트가 그대로 복사해 보낼 수 있는 selection입니다. 서버가 빠진 값을 채울 때 쓰는 값이 아닙니다.

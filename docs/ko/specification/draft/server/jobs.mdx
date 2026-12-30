@@ -1,0 +1,332 @@
+---
+title: "Solve Job"
+---
+
+Solve Job은 서버가 백그라운드에서 실행하는 solve입니다. 서버는 job을 `expiresAt`까지 보관하고, 클라이언트는 결과를 나중에 가져갑니다. 클라이언트는 [바로 응답하는 solve](/ko/specification/draft/server/solve)와 같은 `SolveRequest`를 보내며, job의 결과(`outcome`)는 바로 응답했다면 반환했을 `SolveResult`나 `Failure`입니다. 요청, [시간 예산](/ko/specification/draft/server/solve#시간-예산), 결과의 의미는 서버가 바로 응답할 때와 정확히 같습니다. 이 방식은 MCP의 task-augmented request([MCP tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks))와 Google의 장기 실행 작업([AIP-151](https://google.aip.dev/151))과 같은 패턴입니다.
+
+## Job 지원
+
+서버가 solve에 바로 응답하는지, job으로 응답하는지, 둘 다 하는지는 capability의 [`jobSupport`](/ko/specification/draft/server/capability#job-지원)가 `forbidden`, `optional`, `required`로 나타냅니다. job을 보관하는 방식은 capability의 `jobs` 정책에 있습니다. 서버는 `jobSupport`가 `optional`이나 `required`일 때 job 작업을 제공하며, job을 제공하는 binding은 세 작업을 모두 제공합니다([binding](/ko/specification/draft/basic/bindings#모든-binding의-공통-규칙) 참고). 클라이언트가 job을 시작하고, 조회하고, 취소하는 방법은 각 [binding](/ko/specification/draft/basic/bindings)이 정의합니다. HTTP에서는 `POST /v1/solve-jobs`, `GET /v1/solve-jobs/{jobId}`, `POST /v1/solve-jobs/{jobId}/cancel`이고, MCP에서는 도구 `ocp_start_solve_job`, `ocp_get_solve_job`, `ocp_cancel_solve_job`입니다.
+
+## 프로토콜 메시지
+
+job에는 Solve Job 시작, job 조회, job 취소의 세 가지 작업이 있습니다. 아래 예시는 [Solve의 예시](/ko/specification/draft/server/solve#예시)를 job을 제공하는 서버에서 job으로 실행한 것입니다.
+
+### Solve Job 시작
+
+클라이언트는 바로 응답하는 solve와 똑같이 `SolveRequest`를 보냅니다. 서버는 반드시 같은 방식으로 요청을 검증해야 합니다(MUST). 요청이 유효하면 서버는 즉시 `SolveJob`을 반환하고 백그라운드에서 문제를 풉니다. 요청에 issue가 있으면 바로 응답하는 solve와 마찬가지로 종료 이유가 `invalid_request`이고 issue를 담은 `SolveResult`를 반환하며, job은 만들지 않습니다. 호출에 응답할 수 없으면 `Failure`를 반환합니다.
+
+**예시.** 클라이언트가 [Solve의 예시](/ko/specification/draft/server/solve#예시)에 있는 `SolveRequest`를 보냅니다. 서버는 아직 실행 중인 job을 즉시 반환합니다.
+
+{/* include: SolveJob/running */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "running",
+  "cancelRequested": false,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:01Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": null
+}
+```
+{/* end include */}
+
+### job 조회
+
+클라이언트는 job의 `jobId`를 담은 `GetJobRequest`로 job의 진행을 확인합니다. 서버는 `SolveJob` 또는 `Failure`를 반환합니다.
+
+**예시.** 나중에 조회하니 job이 완료되어 있습니다. `outcome`은 서버가 바로 응답했다면 반환했을 `SolveResult`와 같습니다.
+
+{/* include: GetJobRequest/get-job */}
+```json GetJobRequest
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "GetJobRequest",
+  "jobId": "job-7f3c2a"
+}
+```
+{/* end include */}
+
+{/* include: SolveJob/done */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "done",
+  "cancelRequested": false,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:02Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": {
+    "protocolVersion": "2026-12-31",
+    "kind": "SolveResult",
+    "solveId": "deliveries-001",
+    "problemDefinition": {
+      "id": "routing.vehicles",
+      "version": "0.3.0",
+      "digest": {
+        "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+      }
+    },
+    "appliedSelection": {
+      "objectives": [
+        {
+          "id": "minimize_total_distance",
+          "weight": 1,
+          "parameters": {"scale": 1}
+        }
+      ],
+      "constraints": [
+        {
+          "id": "weight_capacity",
+          "instanceId": "weight_capacity",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        },
+        {
+          "id": "time_windows",
+          "instanceId": "time_windows",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        },
+        {
+          "id": "shifts",
+          "instanceId": "shifts",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        },
+        {
+          "id": "all_visits_assigned",
+          "instanceId": "all_visits_assigned",
+          "hardness": "hard",
+          "weight": null,
+          "parameters": {}
+        }
+      ]
+    },
+    "issues": [],
+    "status": "feasible",
+    "termination": "completed",
+    "solution": {
+      "routes": [
+        {
+          "vehicle": "v1",
+          "departure": "2030-01-15T08:45:00Z",
+          "stops": [
+            {"visit": "a", "start": "2030-01-15T09:00:00Z"},
+            {"visit": "b", "start": "2030-01-15T09:07:30Z"}
+          ]
+        },
+        {
+          "vehicle": "v2",
+          "departure": "2030-01-15T08:50:00Z",
+          "stops": [
+            {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+            {"visit": "d", "start": "2030-01-15T09:11:40Z"}
+          ]
+        }
+      ]
+    },
+    "combinedObjective": 16500,
+    "objectiveBound": null,
+    "proof": null,
+    "metrics": [
+      {
+        "id": "total_distance",
+        "unit": "m",
+        "value": 16500,
+        "reason": null
+      },
+      {
+        "id": "total_duration",
+        "unit": "s",
+        "value": 4050,
+        "reason": null
+      },
+      {"id": "vehicles_used", "unit": "1", "value": 2, "reason": null},
+      {
+        "id": "unassigned_visits",
+        "unit": "1",
+        "value": 0,
+        "reason": null
+      },
+      {
+        "id": "unassigned_penalty",
+        "unit": {"fromInput": "/currency"},
+        "value": 0,
+        "reason": null
+      }
+    ],
+    "constraints": [
+      {
+        "id": "weight_capacity",
+        "instanceId": "weight_capacity",
+        "unit": "kg",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      },
+      {
+        "id": "time_windows",
+        "instanceId": "time_windows",
+        "unit": "s",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      },
+      {
+        "id": "shifts",
+        "instanceId": "shifts",
+        "unit": "s",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      },
+      {
+        "id": "all_visits_assigned",
+        "instanceId": "all_visits_assigned",
+        "unit": "1",
+        "violation": 0,
+        "penalty": null,
+        "locations": [],
+        "reason": null
+      }
+    ],
+    "provenance": {
+      "implementation": {"name": "routing.reference", "version": "0.1.0"},
+      "solver": {"name": "ortools", "version": "9.15.6755"},
+      "solveId": "deliveries-001",
+      "solveParameters": {},
+      "limitations": ["Found solutions are feasible, not certified optimal"],
+      "fingerprints": {
+        "input": {
+          "sha256": "30d1a4560cd993d1bbc97ce3e3c06d0cc3b9a49ea23a12e5ab73dcbb007cfdd3"
+        },
+        "selection": {
+          "sha256": "b1a1c2350a4c5e055138e086bd974012ce708024cf255a1545b26f353600dfbc"
+        }
+      }
+    }
+  }
+}
+```
+{/* end include */}
+
+### job 취소
+
+클라이언트는 job의 `jobId`를 담은 `CancelJobRequest`로 job을 멈춰 달라고 요청할 수 있습니다. 서버는 `SolveJob` 또는 `Failure`를 반환합니다. 이때 solve가 어떻게 되는지는 [취소](#취소)를 참고하십시오.
+
+**예시.** 클라이언트가 실행 중인 job의 취소를 요청합니다. 서버는 `cancelRequested`가 true인 job을 반환합니다. solve가 멈출 때까지 job은 여전히 `running`입니다.
+
+{/* include: CancelJobRequest/cancel-job */}
+```json CancelJobRequest
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "CancelJobRequest",
+  "jobId": "job-7f3c2a"
+}
+```
+{/* end include */}
+
+{/* include: SolveJob/cancel-requested */}
+```json SolveJob
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveJob",
+  "jobId": "job-7f3c2a",
+  "solveId": "deliveries-001",
+  "state": "running",
+  "cancelRequested": true,
+  "createdAt": "2026-12-09T09:00:00Z",
+  "updatedAt": "2026-12-09T09:00:01Z",
+  "expiresAt": "2026-12-10T09:00:00Z",
+  "outcome": null
+}
+```
+{/* end include */}
+
+## 상태
+
+job은 `queued` 또는 `running`으로 시작하고 `done`으로 끝납니다. 서버는 `done`인 job을 다른 상태로 바꿔서는 안 됩니다(MUST NOT).
+
+`queued`나 `running`인 job의 `outcome`은 null입니다. `done`인 job의 `outcome`은 같은 요청에 바로 응답했다면 반환했을 `SolveResult`나 `Failure`이며, 반드시 job의 solve ID를 담아야 합니다(MUST).
+
+`state`는 답이 아니라 job의 상태를 나타냅니다. 결과가 `optimal`이든 `infeasible`이든 `unknown`이든 job은 `done`입니다. 따라서 클라이언트는 문제에 대해 결론을 내리기 전에 반드시 `outcome`을 읽어야 합니다(MUST).
+
+## 취소
+
+`CancelJobRequest`는 서버에 solve를 멈춰 달라고 요청합니다. 서버는 `cancelRequested`를 설정하고 job을 반환합니다. 취소는 요청일 뿐이므로, 클라이언트는 job이 `done`이 될 때까지 solve가 멈췄다고 가정해서는 안 됩니다(MUST NOT).
+
+solve가 끝나기 전에 취소된 job은 종료 이유가 `cancelled`인 `SolveResult`와 함께 `done`으로 끝납니다. 서버는 그때까지 찾은 가장 좋은 계획을 담을 수 있습니다(MAY). 이 계획이 모든 hard instance를 만족하면 상태는 `feasible`이고, 그렇지 않으면 `unknown`입니다. 계획이 없으면 상태는 `unknown`이고 `solution`은 null입니다. solve가 먼저 끝나면 평소처럼 그 solve의 결과가 `outcome`이 됩니다. `done`인 job을 취소해도 `cancelRequested`를 포함해 아무것도 바뀌지 않습니다.
+
+## job 보관
+
+- **보관 기간.** 서버는 반드시 job을, 완료된 뒤에는 그 결과까지, 최소한 `expiresAt`까지 보관해야 하며(MUST), `expiresAt`을 앞당겨서는 안 됩니다(MUST NOT). 그 뒤에는 요청과 결과를 포함해 job을 신속히 삭제하는 것을 권장합니다(SHOULD).
+- **복구.** 재시작 등의 이유로 서버가 job을 끝낼 수 없으면, job은 사라지지 않고 `Failure`와 함께 `done`으로 끝납니다. 재시작 후까지 job을 유지할 수 없는 서버는 capability의 [`jobs`](/ko/specification/draft/server/capability#job-지원) 정책에 `keptAcrossRestart: false`로 밝힙니다.
+- **제한.** 서버는 호출자 하나가 가질 수 있는 미완료 job의 수와 job을 보관하는 기간을 제한하는 것을 권장합니다(SHOULD). 두 값은 반드시 capability의 `jobs` 정책에 `maxUnfinishedPerCaller`와 `retentionSeconds`로 밝혀야 합니다(MUST). 제한을 넘는 job 요청은 `LIMIT_EXCEEDED` 코드의 `Failure`를 받으며, job은 만들어지지 않습니다.
+
+## job 접근
+
+job에는 호출자의 입력과 solution이 들어 있습니다. 따라서 서버가 호출자를 구분할 수 있는 곳에서는 job ID만으로 job을 읽을 수 있어서는 안 됩니다(MUST NOT). 이 규칙은 MCP의 task 격리를 따릅니다([MCP tasks, 보안 고려 사항](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#security-considerations)).
+
+- **binding이 인증 등으로 호출자를 식별하면,** 서버는 반드시 각 job을 만든 호출자에 연결해야 하며(MUST), 다른 호출자에게 그 job을 반환하거나 다른 호출자의 요청으로 취소해서는 안 됩니다(MUST NOT). 이때 `jobs` 정책은 `access: "caller"`입니다.
+- **식별하지 않으면,** 예를 들어 stdio나 loopback으로 연결한 단일 사용자 프로세스라면, 서버는 반드시 무작위 UUID([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562))처럼 추측할 수 없는 job ID를 생성해야 합니다(MUST). 또한 `jobs` 정책에 반드시 `access: "anyone_with_job_id"`라고 밝혀야 하며(MUST), job을 짧은 기간만 보관하는 것을 권장합니다(SHOULD).
+
+인증 자체는 binding과 배포 환경에 속하며, OCP는 이를 정의하지 않습니다. job ID를 하나씩 시도해 찾아낼 수 없도록, 서버는 job 조회에 요청 속도 제한(rate limit)을 두는 것을 권장합니다(SHOULD).
+
+## 반복된 job 요청
+
+job 요청의 응답이 유실되면 클라이언트는 job의 ID를 알 수 없습니다. 하지만 [solve ID](/ko/specification/draft/basic#solve-id)는 항상 같은 요청을 가리키므로, 클라이언트는 Google의 요청 식별([AIP-155](https://google.aip.dev/155))처럼 같은 solve를 안전하게 다시 보낼 수 있습니다.
+
+- 서버가 아직 보관하는 job의 solve ID로 같은 호출자가 job 요청을 보냈고 요청 내용도 같다면, 서버는 반드시 그 job을 반환해야 하며(MUST), solve를 새로 시작해서는 안 됩니다(MUST NOT).
+- 요청 내용이 다르면 서버는 반드시 `SOLVE_ID_CONFLICT` 코드의 `Failure`를 반환해야 하며(MUST), solve를 시작해서는 안 됩니다(MUST NOT).
+- 따라서 클라이언트는 응답이 유실된 뒤 같은 job 요청을 다시 보낼 수 있습니다(MAY). 바로 응답하는 solve를 다시 보내면 서버는 문제를 다시 풉니다. 바로 응답하는 서버는 solve ID를 기억하지 않기 때문입니다.
+
+solve의 이름은 클라이언트가 `solveId`로 정하고, job의 이름은 서버가 생성한 `jobId`로 정합니다. [job 접근](#job-접근)은 이 `jobId`에 달려 있습니다. Kubernetes 객체에 클라이언트가 정한 이름과 서버가 생성한 UID가 있는 것과 같습니다.
+
+## 데이터 타입
+
+### GetJobRequest와 CancelJobRequest
+
+{/* fields: GetJobRequest CancelJobRequest */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"GetJobRequest"` \| `"CancelJobRequest"` | yes |  |
+| `jobId` | string | yes | The job, as the server named it. At least 1 character. |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+{/* end fields */}
+
+### SolveJob
+
+{/* fields: SolveJob */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `protocolVersion` | [`ProtocolVersion`](/specification/draft/schema#protocolversion) | yes | The protocol version, `2026-12-31`. |
+| `kind` | `"SolveJob"` | yes |  |
+| `jobId` | string | yes | Chosen by the server, unique among the jobs it keeps. Not a credential. Separate from `solveId`, which the client chooses and may be guessable. At least 1 character. |
+| `solveId` | string | yes | The solve the job runs, as named by the client. Sending the same solve again returns this job. At least 1 character. |
+| `state` | `"queued"` \| `"running"` \| `"done"` | yes | `queued`, `running` or `done`. |
+| `outcome` | null \| [`SolveResult`](/specification/draft/schema#solveresult) \| [`Failure`](/specification/draft/schema#failure) | yes | How the solve ended, the `SolveResult` or `Failure` a direct answer would have been; null until the job is `done`. |
+| `cancelRequested` | boolean | yes | Whether the client has asked to cancel the job. |
+| `createdAt` | string (date-time) | yes | When the server created the job (RFC 3339). |
+| `updatedAt` | string (date-time) | yes | When the job last changed (RFC 3339). |
+| `expiresAt` | string (date-time) | yes | Until when the server keeps the job and its outcome (RFC 3339). |
+| `extensions` | [`Extensions`](/specification/draft/schema#extensions) | no | Extensions the message uses, each with its identifier and version. |
+{/* end fields */}
+
+## 오류 처리
+
+job 실행 중에 생긴 오류는 job을 조회하는 호출의 오류가 아닙니다. 이때 job은 `Failure`를 `outcome`에 담고 `done`으로 끝납니다. 서버에 없거나, 더 이상 보관하지 않거나, 다른 호출자의 것인 job을 조회하거나 취소하면 `NOT_FOUND` 코드와 null `solveId`를 담은 `Failure`가 돌아옵니다. 다른 요청에 재사용한 solve ID는 `SOLVE_ID_CONFLICT`를, 서버의 제한을 넘는 요청은 `LIMIT_EXCEEDED`를 받습니다.

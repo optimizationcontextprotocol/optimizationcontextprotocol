@@ -1,0 +1,30 @@
+---
+title: "개요"
+---
+
+binding은 클라이언트와 서버 사이에서 OCP 메시지를 전달하는 방법을 정합니다. binding은 프로토콜 버전에 포함되며, 메시지에 따로 버전을 적지 않습니다.
+
+## Binding별 작업
+
+| 작업 | HTTP | MCP 도구 | 프로세스 내 호출(Python) |
+| --- | --- | --- | --- |
+| [get capability](/ko/specification/draft/server/capability) | `GET /v1/capability` | `ocp_get_capability` | `get_capability()` |
+| [get input schema](/ko/specification/draft/server/input-schema) | `POST /v1/input-schema` | `ocp_get_input_schema` | `get_input_schema()` |
+| [validate](/ko/specification/draft/server/validate) | `POST /v1/validate` | `ocp_validate` | `validate()` |
+| [solve](/ko/specification/draft/server/solve), 바로 응답 | `POST /v1/solve` | `ocp_solve` | `solve()` |
+| [start solve job](/ko/specification/draft/server/jobs#solve-job-시작) | `POST /v1/solve-jobs` | `ocp_start_solve_job` | 제공하지 않음 |
+| [get job](/ko/specification/draft/server/jobs#job-조회) | `GET /v1/solve-jobs/{jobId}` | `ocp_get_solve_job` | 제공하지 않음 |
+| [cancel job](/ko/specification/draft/server/jobs#job-취소) | `POST /v1/solve-jobs/{jobId}/cancel` | `ocp_cancel_solve_job` | 제공하지 않음 |
+| [evaluate](/ko/specification/draft/server/evaluate) | `POST /v1/evaluate` | `ocp_evaluate` | `evaluate()` |
+
+[Extension](/ko/specification/draft/basic/extensions#extension-작업)은 자체 작업을 더할 수 있습니다. HTTP에서는 `/v1/ext/{name}/` 아래 경로로, MCP에서는 `ocp_ext_{name}_{operation}` 이름의 도구로 더합니다.
+
+[HTTP](/ko/specification/draft/basic/bindings/http) binding과 [MCP](/ko/specification/draft/basic/bindings/mcp) binding은 네트워크를 거쳐 호출을 전달합니다. [프로세스 내 호출](/ko/specification/draft/basic/bindings/python-port) binding은 Python 프로세스 하나 안에서 호출을 전달합니다.
+
+## 모든 binding의 공통 규칙
+
+- 모든 binding은 Core 메시지를 바꾸지 않고 전달합니다. binding은 메시지에 필드를 더하거나 빼지 않습니다. 경로에 job ID를 담은 HTTP `GET`처럼 binding이 요청을 자체 형식으로 전달하더라도, 그 요청의 의미는 Core 요청 메시지와 정확히 같습니다.
+- 호출마다 응답은 하나입니다. [solve job](/ko/specification/draft/server/jobs)은 연결을 열어 두는 대신 이어지는 호출로 상태를 확인합니다.
+- 네트워크 binding의 크기 제한은 서버가 정하며, capability의 [`sizeLimits`](/ko/specification/draft/server/capability#크기-제한)에 binding별로 선언합니다. 제한은 요청이 128KiB 이상, 응답이 1MiB 이상입니다. 이보다 큰 문서를 참조로 전달하는 방법은 Extension이 정할 수 있습니다.
+- job을 제공하는 binding은 job 작업 세 가지를 모두 제공합니다. 서버는 [`jobSupport`](/ko/specification/draft/server/capability#job-지원)가 `optional`이나 `required`일 때 job 작업을 제공합니다.
+- 신뢰, 격리, 수명, 복구는 서버를 어떻게 배포하는지에 따라 달라지며, 메시지에는 나타나지 않습니다.

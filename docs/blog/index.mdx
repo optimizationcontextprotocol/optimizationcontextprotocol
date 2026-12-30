@@ -1,0 +1,21 @@
+---
+title: "OCP Blog"
+sidebarTitle: "All posts"
+description: "Updates, studies and design notes from the Optimization Context Protocol maintainers."
+---
+
+Updates, studies and design notes from the people working on the Optimization Context Protocol (OCP). Posts report what we measured, what got in the way, and what we changed because of it. Newest first.
+
+## December 2026
+
+<CardGroup cols={1}>
+  <Card title="Request size is the server's to declare, and large documents travel by reference" href="/blog/size-limits-and-document-references">
+    **December 11, 2026.** A fixed 128 KiB HTTP limit held a routing request to about 100 visits. Servers now declare their own limits, and any input can be sent as a link pinned by its SHA-256.
+  </Card>
+  <Card title="Swap the server, keep the numbers: one client, two routing servers, and a server that lies" href="/blog/swap-and-check-servers">
+    **December 11, 2026.** One unchanged client compared two routing servers on the same numbers, and its own run of the reference Evaluator caught every planted wrong number and false feasibility claim.
+  </Card>
+  <Card title="Why OCP" href="/blog/why-ocp">
+    **December 11, 2026.** Every solver sits behind a different API, and their numbers cannot be compared or checked. What OCP standardizes to fix that, and what it leaves alone.
+  </Card>
+</CardGroup>

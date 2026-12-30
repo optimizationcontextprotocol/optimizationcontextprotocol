@@ -1,0 +1,37 @@
+---
+title: "Would you dispatch this route?"
+description: "Replan four visits after a delay, verify the results and spot a missing capacity requirement."
+---
+
+The trip from the depot to stop C now takes five minutes longer. Can the dispatcher still serve every customer inside their time window? The dispatcher can change the departure times, stop order and vehicle assignments.
+
+## Run both plans
+
+Clone both repositories into the same directory. You need Git, Python 3.12–3.14 and uv. Start the [routing server](https://github.com/optimizationcontextprotocol/servers) in one terminal.
+
+```bash
+git clone https://github.com/optimizationcontextprotocol/servers
+cd servers/src/routing-vehicles
+uv run --frozen ocp-server-routing-vehicles --http 8000
+```
+
+In a second terminal, start in the same parent directory. Run [the client](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/examples/dispatch/replan.py) with the server's installed SDK.
+
+```bash
+git clone https://github.com/optimizationcontextprotocol/optimizationcontextprotocol
+cd servers/src/routing-vehicles
+uv run --frozen python ../../../optimizationcontextprotocol/examples/dispatch/replan.py
+```
+
+The client uses the example in [routing.vehicles 0.3.0](/problems/routing-vehicles-0-3). It changes one travel time and leaves shifts and volume out of this exercise. Both requests minimize distance and require coverage and time windows. Only the second request requires weight capacity. The client checks each answer against a local copy of the Evaluator and calculates the excess load on each route.
+
+## Which plan would you send?
+
+| Selected requirements | Distance observed | Missed visits | Excess load |
+| --- | ---: | ---: | ---: |
+| Windows and coverage | 12 km | 0 | 450 |
+| Also enforce capacity | 16.5 km | 0 | 0 |
+
+The first plan assigned 1,150 units to a vehicle rated for 700. The solver could read the weight data, but the request left out `weight_capacity`. A verified answer can still omit a business requirement. In this run only the second plan met all three requirements.
+
+Results can vary. The extra 4.5 km compares two feasible plans. It does not prove a minimum cost. Save both requests, results and the exact [version and digest](/specification/draft/basic/versioning) if someone will review the decision later.

@@ -1,0 +1,58 @@
+---
+title: "HTTP"
+---
+
+The HTTP binding carries OCP messages as JSON over HTTP. It is optional: Core does not require it. [Solve jobs](/specification/draft/server/jobs) are ordinary calls on their own paths.
+
+## Routes
+| HTTP | Input | Output |
+| --- | --- | --- |
+| `GET /v1/capability` | none: stands for `GetCapabilityRequest`; the query parameters `problemDefinition` and `version` name a served version | `GetCapabilityResult`/`Failure` |
+| `POST /v1/input-schema` | `GetInputSchemaRequest` | `GetInputSchemaResult`/`Failure` |
+| `POST /v1/validate` | `ValidateRequest` | `ValidateResult`/`Failure` |
+| `POST /v1/solve` | `SolveRequest` | `SolveResult`/`Failure` |
+| `POST /v1/solve-jobs` | `SolveRequest` | `SolveJob` (HTTP 202)/`SolveResult` (a request with issues)/`Failure` |
+| `GET /v1/solve-jobs/{jobId}` | none: stands for `GetJobRequest` | `SolveJob`/`Failure` |
+| `POST /v1/solve-jobs/{jobId}/cancel` | none: stands for `CancelJobRequest` | `SolveJob`/`Failure` |
+| `POST /v1/evaluate` | `EvaluateRequest` | `EvaluateResult`/`Failure` |
+
+The three calls without a body carry no [extensions](/specification/draft/basic/extensions#extension-objects).
+
+## Messages and status codes
+
+The body MUST be UTF-8 JSON. A server MUST reject duplicate keys, nonfinite values, integers beyond the safe range and meaning it does not support. Transport success is not computation success, so a client MUST check `kind` and `status`. A server MUST return every `Failure` in the body, with the non-2xx HTTP status below. Every result arrives with HTTP 200 (202 for a new job), including one whose `issues` say what is wrong with the problem or its selection, so a status in the 2xx range means the call was answered and a client reads `kind` and `issues` for the rest.
+
+| Error code | HTTP status |
+| --- | --- |
+| `INVALID_REQUEST` | 400 Bad Request |
+| `UNAUTHENTICATED` | 401 Unauthorized |
+| `FORBIDDEN` | 403 Forbidden, also for a disallowed origin |
+| `NOT_FOUND` | 404 Not Found |
+| `VERSION_MISMATCH`, `UNSUPPORTED_EXTENSION`, `SOLVE_ID_CONFLICT`, and an extension's own codes unless it says otherwise | 422 Unprocessable Content |
+| `LIMIT_EXCEEDED` | 413, 429 or 500, by limit (below) |
+| `EXECUTION_ERROR` | 500 Internal Server Error |
+| `DEADLINE_EXCEEDED` | 504 Gateway Timeout |
+
+`LIMIT_EXCEEDED` takes its HTTP status from the limit:
+
+- 413 Content Too Large for a request over the server's `maxRequestBytes`;
+- 429 Too Many Requests ([RFC 6585](https://www.rfc-editor.org/rfc/rfc6585)) for limits on calls or jobs;
+- 500 Internal Server Error for an answer over `maxResponseBytes`, a limit of the server rather than of the request.
+
+The meaning of each code is in [Error codes](/specification/draft/basic#error-codes).
+
+## Jobs
+
+A server returns a new job, or the existing job for a [repeated job request](/specification/draft/server/jobs#repeated-job-requests), with HTTP 202 Accepted ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#name-202-accepted)). A job ID the server does not have, and a path the server does not offer, return HTTP 404 with a `Failure` whose code is `NOT_FOUND`. `SOLVE_ID_CONFLICT` uses HTTP 422, as the draft [Idempotency-Key header](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/) does for a reused key. A server MAY send `Retry-After` with a job that is not done, to suggest when to look again. A server whose `jobSupport` is `forbidden` does not offer the job paths, and one whose `jobSupport` is `required` does not offer `POST /v1/solve`.
+
+## Size limits
+
+The largest request body a server accepts and the largest response body it sends are its capability's [`sizeLimits.http`](/specification/draft/server/capability#size-limits), at least 128 KiB and 1 MiB. A request body over `maxRequestBytes` gets `LIMIT_EXCEEDED` with HTTP 413 and a null `solveId`, since the server does not read it (see [Failures](/specification/draft/basic#failures)); the issue names the limit. An answer that would exceed `maxResponseBytes` is a limit of the server, not of the request's size, and gets `LIMIT_EXCEEDED` with HTTP 500. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#name-413-content-too-large) lets a server close the connection after a 413, so a client that loses the connection while it sends a body larger than the server's declared limit reports it as that limit. An extension can let a body larger than a server accepts travel by reference instead.
+
+## Lost responses
+
+If the response to a direct solve is lost, the client cannot know whether the solve ran, so a client MUST NOT resend it automatically. A job request can be sent again with the same solve ID, which returns the same job.
+
+## References
+
+[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585), [Idempotency-Key header draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/).

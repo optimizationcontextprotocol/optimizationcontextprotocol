@@ -1,0 +1,67 @@
+---
+title: "Troubleshooting"
+description: "What the common errors mean, and what to do about each."
+---
+
+Start with one call that needs no input. It shows whether anything answers, and what the server offers:
+
+```bash
+uv run ocp-call --http http://127.0.0.1:8000 capability
+```
+
+Run it in a Python project that has the SDK.
+
+## No OCP answer
+
+| What you see | Cause | What to do |
+| --- | --- | --- |
+| `ConnectionRefusedError`, `ECONNREFUSED` | Nothing listens on that port | Start the server and compare the port with the line it prints |
+| `port 8000 is in use` | Another program has the port | Stop it, or pass another port |
+| `NotJson` | Something other than an OCP server answered, such as a proxy's error page or a server's MCP port | Read the HTTP status and content type in the message; `curl -i` shows the whole answer |
+| `NotOffered` | The client did not send the request: the server does not list the extension it uses, or takes no solve jobs | Read `extensions` and `jobSupport` in the server's capability, and send only what it lists |
+| A `NotJson` only for large inputs | The proxy's limit on a request is below the server's | Raise it; see [Put a server online](/develop/deploy#configure-the-proxy) |
+| A `NotJson` only for long solves | The proxy stops waiting before the solve ends | Raise its read timeout, or use a [solve job](/learn/results-and-jobs) |
+| `FORBIDDEN`, "The Host header does not name this server" | A proxy passed on the public host name | Set `Host` to the server's local address |
+| `Invalid Host header`, 421 | The same, over MCP | The same, or let the server accept the public name: `allowed_hosts=["ocp.example.org"]` in your call to `serve_mcp_http`, or `--mcp-allowed-host ocp.example.org` for a reference server |
+
+## A Failure
+
+A `Failure` means the call could not be carried out. The full list is in [Error codes](/specification/draft/basic#error-codes).
+
+| Code | Usual cause | What to do |
+| --- | --- | --- |
+| `VERSION_MISMATCH` | The server does not serve that protocol or definition version | Read `problemDefinitions` in its capability, and ask for one of those |
+| `INVALID_REQUEST` | The message itself is malformed | Build it with an SDK, or check it against the [schema](/specification/draft/schema) |
+| `LIMIT_EXCEEDED` | The request or the answer is larger than the server declares, or it has too many calls or jobs | Read `sizeLimits` in its capability, or try again later |
+| `EXECUTION_ERROR` | The solver raised an error, or returned a plan that breaks a rule | Read the server's own log; the client never sees the details |
+
+## A result without a plan, or not feasible
+
+Here the call worked, and `status` is `unknown`. Read `termination` and `issues`.
+
+| What you see | Cause | What to do |
+| --- | --- | --- |
+| `invalid_request` with `INVALID_DATA` | A field of the input is missing or wrong | The issue's `path` points to the field |
+| `invalid_request` with `UNSUPPORTED_SELECTION` | The selection or the time limit is outside what this server offers; the message says which | Read `budget` for the time limits. For the rest, start from the capability's `suggestedSelection` and change one thing at a time |
+| A plan, with violations | The solver found no plan that keeps every hard constraint | Read `constraints` for which one and where; allow more time, or make it soft |
+| `time_limit` and no plan | The search ended before it found one | Raise `timeLimitMs`, within the server's budget |
+
+To test a request without solving, send [validate](/specification/draft/server/validate): it returns the same issues at once.
+
+## Checking a result
+
+| What you see | Cause | What to do |
+| --- | --- | --- |
+| `DefinitionNotFound`, or "`--verify` has no copy of it" | Your copy is another version, or its content differs | Copy the served version with `ocp-definition sync` |
+| `contradicted: ...` | The server's number is not the Evaluator's | Do not use the result; report it to the server's author with the request |
+| `optimal` listed as not checkable | Expected: one plan cannot show that no better one exists | See [what a check does not prove](/learn/status#what-a-check-does-not-prove) |
+
+## Building a server
+
+| What you see | Cause | What to do |
+| --- | --- | --- |
+| The server works alone but not from an AI application | The application starts it from another folder | Use full paths, and find files relative to the program and not the current folder |
+| `An attempt has been made to start a new process` in Python | The solver runs in a process of its own, and your script calls it as it loads | Put the call under `if __name__ == "__main__":` |
+| A conformance check fails | The server breaks a rule | The report names the check and the rule; see [Check conformance](/develop/conformance) |
+
+Still stuck? Open an issue in the repository of the part that fails, with the request, the answer and the versions you use.

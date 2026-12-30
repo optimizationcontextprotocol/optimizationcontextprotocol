@@ -1,0 +1,72 @@
+---
+title: "Architecture"
+---
+
+OCP connects an application that needs an optimization problem solved with a server that can solve it. Meaning is fixed by published definitions, not by the server or the connection, so a client knows what a result means before it sends anything. [Architecture overview](/learn/architecture) explains the parts with a worked exchange.
+
+## What OCP is
+
+OCP is a protocol for asking an optimization server to solve a problem, check a request or measure a solution, and for reading the answer with a fixed meaning:
+
+- **what was asked:** the [Problem Definition](/specification/draft/problem-definitions) version and the [selection](/specification/draft/basic/selection) that was applied, echoed back;
+- **what was found:** a status (`feasible`, `optimal`, `infeasible` or `unknown`), why the search stopped, and a proof for `optimal` and `infeasible`;
+- **where each number came from:** each problem's numbers are defined by a [reference Evaluator](/learn/problem-definitions#the-reference-evaluator), which any client can run to check a server's numbers itself.
+
+OCP defines messages and operations. It is carried by protocols that already exist: MCP, HTTP, or a function call within one process, and defines only how its operations map onto each ([Bindings](/specification/draft/basic/bindings)). Connections, framing, authentication and finding servers belong to those protocols.
+
+## What OCP is not
+
+OCP is not a transport or RPC protocol, a protocol for agents to work with each other, a modeling language, a solver API, a workflow engine, a data platform or a quality guarantee. A client sends data and picks from what a definition offers, never a model; a [solve job](/specification/draft/server/jobs) covers one solve; a server keeps nothing beyond a solve job's lifetime and a solution's stated retention; and [conformance](/specification/draft/conformance) shows that a server follows the protocol, not that its solutions are good. [Where the lines are](/learn/where-the-lines-are#what-ocp-is-not) names what does each of these jobs instead.
+
+## Problem Definitions sit beside the protocol
+
+OCP defines what a [Problem Definition](/specification/draft/problem-definitions) contains and how it is named, versioned, served and checked. Each Problem Definition is versioned and published on its own, and Core depends on none of them. Guidance for AI agents, such as how to choose a selection for a user's goal, is not part of Core; where it is defined, it is an [extension](/specification/draft/basic/extensions).
+
+## What a solver, an OCP server and an application each do
+
+- **Solver:** searches a mathematical model, such as OR-Tools CP-SAT, Gurobi or PyVRP. A client cannot choose it; its name and version are recorded in each result's provenance.
+- **OCP server:** serves one or more Problem Definition versions. It declares what it supports in its capability, validates every request fully before solving it, and returns results with their termination reason, any proof, metrics, constraint evaluations and provenance.
+- **Client:** reads a server's capability, sends requests with an explicit selection and the input, and checks each response against the request it sent.
+- **Application:** serves people and processes: screens, approvals, rounding for display, choosing a server, retrying, chaining solves. That work stays out of servers; where several applications need the same help, it belongs in an extension, not in Core.
+
+At run time a server hides how, never what. Which solver ran, how the model was built and how the search was staged are the server's own business; what the plan is, which rules it keeps and every number it is measured by follow the Problem Definition and can be checked against it. A server MAY let a client tune its search through solve parameters, which never change what a result means. A client never decides compatibility from the solver.
+
+## Who configures what
+
+Three parties can change what happens in an exchange, each through one channel, and the server's own internals can change how it searches:
+
+- **The Problem Definition author** changes what the problem means: its input, rules, metrics, objectives, constraints and their defaults. Through: the published [Problem Definition](/specification/draft/problem-definitions).
+- **The server operator** changes what the server offers and how it searches: which objectives, constraints and values it accepts, which time limits and message sizes, which extensions it supports, which solve parameters and their defaults. Through: the [capability](/specification/draft/server/capability), which a client reads before calling.
+- **The client** changes what it asks for: the input, the selection, solve parameters and the time budget. Through: the request.
+- **Server internals** change how the server searches: threads, caches, service addresses, credentials. Through: nothing a client sets. They may change which plan comes back, never what it means; a fixed setting that can change the plan, such as a seed or a worker count, is reported in [`provenance.solveParameters`](/specification/draft/server/solve#provenance).
+
+Nothing reaches a result any other way. Configuration never fills in input, a server setting that would change what an answer means appears in the capability or it does not exist, and one that can change which plan comes back is reported with the result.
+
+## Design principles
+
+Each principle answers one of four questions about a value or a claim in an exchange.
+
+**What does it mean?**
+
+- **Core knows no domain.** Routes, vehicles and shifts belong to Problem Definitions. Core holds only what every optimization exchange shares.
+- **Words keep their usual meaning.** A hard constraint holds in every feasible solution, a soft one is traded off, an objective is optimized, a metric is measured. No flag changes that.
+- **The problem decides, not the engine.** Rules, absent values and formulas are what an independent second implementation would choose (the [portability test](/develop/create-a-definition#the-portability-test)). Where one engine differs, its capability says so.
+- **Versions match by a stated rule.** A Problem Definition matches on its major and minor version, ignoring the patch, which changes no schema and no number; a protocol, extension or conformance suite version matches exactly. Nothing else is inferred from version numbers ([Versioning](/specification/draft/basic/versioning)).
+
+**Who sets it?**
+
+- **One owner, one channel.** The Problem Definition sets meaning, including what an absent value means. The server operator sets what the server offers and how it searches, in the capability. The client states its choices in the request (see [Who configures what](#who-configures-what)).
+- **Servers declare; clients choose.** A client selects from what the capability states, and a server never ignores or relaxes a selection.
+
+**Can the client see it?**
+
+- **Nothing is guessed, nothing is silent.** A request carries everything that decides its meaning. A result shows every value applied, defaults included, and every setting that can change the plan. A default is the Problem Definition's, the same on every server; a server never fills in a choice the client did not make.
+
+**Can it be checked?**
+
+- **Everything is checkable.** What a definition states, its Evaluator computes or a case pins. What a server declares, a conformance check tests.
+- **Claims carry their basis.** `optimal` and `infeasible` carry a proof that says whose word it is, and every number a server reports can be checked against the definition's reference Evaluator.
+
+## Capability declaration
+
+Before sending a problem, a client reads the server's [capability](/specification/draft/server/capability). It plays the part that capability negotiation plays in other protocols, but nothing is negotiated: the server states the Problem Definition versions it serves, its objectives, constraints and selection schema, and the client either sends a request within them or does not use that server.

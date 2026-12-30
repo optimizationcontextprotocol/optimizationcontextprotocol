@@ -1,0 +1,99 @@
+---
+title: "버전 관리와 호환성"
+---
+
+## 버전의 종류
+
+메시지에는 세 종류의 버전이 나타나며, 호환성은 앞의 두 가지로만 판단합니다.
+
+| 종류 | 나타나는 곳 | 호환성을 정하는가? |
+| --- | --- | --- |
+| **프로토콜 버전** | 모든 메시지의 `protocolVersion` | 예 |
+| **정의 버전** | 문제와 conformance suite의 `{id, version}`, Extension 식별자 아래의 `version` | 예 |
+| **소프트웨어 버전** | `serverInfo`, 그리고 결과 provenance의 구현과 solver | 아니요 |
+
+프로토콜 버전은 메시지 종류, binding, 요청을 푸는 방식을 포괄합니다. 정의 버전은 [SemVer](https://semver.org/)를 따르며, `latest`는 버전이 아닙니다. 소프트웨어 버전은 표시, 로그, 실행 재현을 위해 기록합니다. 클라이언트는 소프트웨어 버전으로 호환성을 판단해서는 안 됩니다(MUST NOT).
+
+## 프로토콜 버전
+
+프로토콜 버전은 [MCP](https://modelcontextprotocol.io/specification/versioning)처럼 프로토콜에 breaking 변경이 마지막으로 있었던 날짜이며, `YYYY-MM-DD` 형식입니다. 현재 버전은 `2026-12-31`입니다.
+
+- **breaking 변경**에는 새 날짜를 씁니다. 새 필수 필드나 달라진 의미처럼, 이전 버전의 수신자가 메시지를 다르게 읽거나 거부하게 되는 변경입니다.
+- **호환되는 추가**는 날짜를 유지합니다. 선택 필드나, 서버가 [capability](/ko/specification/draft/server/capability)에 알리는 기능입니다. 클라이언트는 서버에 해당 기능이 있다고 capability가 밝힌 경우에만 추가된 것을 사용합니다.
+
+프로토콜 버전의 규칙은 서버가 그 버전에서 제공하는 모든 Problem Definition에 적용되며, 이전 프로토콜 버전용으로 공개된 것도 포함합니다. 예를 들어 같은 요청에 대해 이전 Problem Definition의 Evaluator가 다르게 답하더라도 [Selection](/ko/specification/draft/basic/selection#선택한-objective와-constraint)의 규칙이 우선합니다. Problem Definition에는 프로토콜 버전을 적지 않으므로, 프로토콜 버전이 새로 나와도 Problem Definition은 바뀌지 않습니다([assembly](/ko/specification/draft/problem-definitions#assembly)).
+
+서버는 여러 프로토콜 버전을 지원할 수 있으며(MAY), 각 요청에는 요청에 적힌 버전으로 답합니다. 지원하지 않는 프로토콜 버전의 요청은 반드시 `VERSION_MISMATCH`로 거부하고, 지원하는 모든 프로토콜 버전을 실패의 `supportedProtocolVersions`에 나열해야 합니다(MUST). 클라이언트는 그중 하나로 다시 보낼 수 있습니다.
+
+### 릴리스, 미리보기, draft
+
+**릴리스**는 바뀌지 않습니다. 고칠 것이 있으면 새 버전을 내며, 한 번 쓴 버전은 다시 쓰지 않습니다. 더 이상 쓰지 말아야 할 버전은 철회하고, 사본은 태그에 남깁니다.
+
+다음 릴리스를 만드는 작업본이 **draft**입니다. draft의 메시지에는 프로토콜 버전으로 `draft`를 적습니다. `draft`는 아무것도 약속하지 않으므로, 둘 다 `draft`를 쓰더라도 서로 이해하지 못할 수 있습니다. **미리보기**는 릴리스 전에 변경을 시험해 볼 수 있도록 번호를 붙인 draft의 사본이며, 역시 `draft`를 씁니다. Registry는 `draft`를 쓰는 서버를 목록에 올려서는 안 됩니다(MUST NOT).
+
+| 대상 | 버전 | 올라가는 때 |
+| --- | --- | --- |
+| 프로토콜 | 메시지의 호환성을 깨는 릴리스의 날짜 | 메시지의 호환성이 깨질 때 |
+| Problem Definition, base, part, Extension | SemVer. 작성자가 정함 | 그 대상이 바뀔 때 |
+| SDK, conformance runner | SemVer. 1.0 이전에는 프로토콜 릴리스마다 부 버전을 함께 올림 | 그 릴리스가 나오거나, 소프트웨어의 오류를 고칠 때(패치) |
+
+### 릴리스 표
+
+각 행은 함께 릴리스한 버전입니다. Problem Definition은 특정 행에 묶이지 않으며, 어느 프로토콜 버전에서나 제공할 수 있습니다.
+
+| 프로토콜 | SDK와 conformance runner | 함께 공개한 Problem Definition |
+| --- | --- | --- |
+| `2026-12-31` | 0.1 | `routing.vehicles`, `scheduling.shifts`, `inventory.replenishment`. 각각 0.3.0 |
+
+## Problem Definition 버전
+
+Problem Definition의 버전은 무엇이 바뀌었는지를 나타냅니다. [Problem Definition 검사](/ko/specification/draft/problem-definitions#problem-definition-검사)는 새 버전을 바로 앞 버전과 비교해 이를 입증합니다. 모든 새 버전은 반드시 base 하나와 하나 이상의 part가 있는 [lock](/ko/specification/draft/problem-definitions#base-part-lock)으로 만들어야 합니다(MUST). Problem Definition뿐 아니라 base와 각 part에도 버전이 있으며, 모두 아래 규칙을 따릅니다. Problem Definition의 버전은 적어도 part의 버전이 올라간 만큼 올라갑니다([Problem Definition 변경](/ko/specification/draft/problem-definitions#problem-definition-변경) 참고).
+
+### 공개된 버전의 식별자
+
+작업 중인 draft는 공개하기 전까지 다시 봉인(reseal)할 수 있습니다. 공개란 공식 카탈로그에 버전을 등록하거나, 변경하지 않는 버전으로 명시해 발행하는 것입니다. 미리보기만으로는 이런 약속이 생기지 않습니다. 공개한 뒤에는 아래 식별자 하나가 반드시 정확히 하나의 digest를 가리켜야 합니다(MUST). digest는 대상마다 정의된 방식으로 계산하며, 필요한 경우 canonical JSON을 사용합니다.
+
+| 대상 | 식별자 |
+| --- | --- |
+| Problem Definition, base, assembler | 종류, ID, 정확한 버전 |
+| part | base ID, part 종류, part ID, 정확한 part 버전 |
+
+part가 지원하는 base 버전 범위는 part의 내용에 속합니다. part를 담은 Problem Definition의 ID나 base 버전은 part의 식별 범위를 정하지 않습니다. 여러 Problem Definition이 같은 part를 똑같이 고정해 재사용해도 됩니다. 카탈로그는 공개하거나 가져올 때, 동시에 공개하는 경우를 포함해 digest가 충돌하면 반드시 거부해야 합니다(MUST). 비교 과정에서도 확인하는 자료 안에 충돌이 있으면, 상위 Problem Definition의 주 버전이 바뀌었더라도 반드시 거부해야 합니다(MUST). 이는 식별자 충돌이며, 호환성에 따라 버전을 얼마나 올리는지와는 별개입니다. 바뀐 구성 요소에 새 버전을 발행하고, 이를 사용하는 lock을 갱신하십시오. 과거 결과를 검증할 수 있도록 이전 패키지는 계속 제공하십시오.
+
+예를 들어 `time_windows` `0.1.0`의 설명을 고치려면 `0.1.1` 같은 새 part 버전이 필요합니다. 이 버전을 Problem Definition의 새 패치 버전에 고정하십시오. 요청은 아래의 일치 규칙에 따라 이 패치와 일치할 수 있습니다. 기록된 결과를 검증할 때는 결과에 적힌, 실제로 적용된 정확한 버전과 digest를 사용하십시오.
+
+### 다음 버전 정하기
+
+첫 릴리스 이전에 lock 없이 패키지 하나로 통째로 공개한 버전은 버전과 digest를 그대로 유지하며, 서버와 클라이언트도 계속 읽을 수 있습니다([통째로 공개한 버전](/ko/specification/draft/problem-definitions#통째로-공개한-버전)). 이런 Problem Definition의 다음 버전은 lock으로 만들며, 적어도 부 버전을 새로 올립니다. lock으로 조립하면 `definition.json`에 lock과 part가 추가되기 때문입니다.
+
+- **패치 버전**(0.2.0에서 0.2.1)에서는 설명용 메타데이터를 고치거나, 바뀌지 않은 Evaluator가 통과하는 case를 추가할 수 있습니다.
+  - part의 base 버전 범위가 바뀐 것도, 모듈과 선언이 그대로이고 새 base에서 모든 case의 답이 같으면 패치입니다. 1.0 이전에 base의 새 부 버전에 맞춰 모든 part를 다시 릴리스하는 경우가 그 예입니다.
+  - 입력 스키마와 solution 스키마, 규칙, objective, constraint, metric, 일치 허용 오차, 만족 기준값, Evaluator는 그대로 둡니다. 제목, 설명, 스키마의 `examples`와 `$comment`, 고정된 case 파일의 최상위 `source` 메모는 바꿀 수 있습니다.
+  - 스키마의 `$id` 변경은 참조 해석을 바꿀 수 있으므로 breaking입니다.
+  - case 메모에 대한 예외를 적용하려면 두 파일을 모두 볼 수 있어야 하고 나머지 JSON이 같아야 합니다. 과거에 통째로 공개된 패키지에는 더 엄격한 case digest 검사를 유지합니다.
+  - 값의 의미를 밝히는 글은 설명이 아닙니다. 필드가 없거나 비어 있을 때의 의미(`whenAbsent`, `whenEmpty`), constraint의 `location`과 `penalty`, 벤더 데이터 키의 `definition`은 부 버전이나 주 버전에서만 바뀝니다.
+  - 검사는 이 범위를 넘는 패치를 거부합니다. lock으로 만든 Problem Definition은 조립된 두 패키지를 비교하지 않고, lock과 lock에 고정된 버전으로 판단합니다([Problem Definition 변경](/ko/specification/draft/problem-definitions#problem-definition-변경)). 각 패키지의 Evaluator와 case에는 자신의 버전과 lock digest가 적혀 있어, 버전마다 이 파일들이 달라지기 때문입니다.
+- **부 버전**은 1.0부터 추가만 합니다. 값이 없으면 이전의 모든 숫자가 그대로 유지되는 선택 입력 필드, 그리고 새 objective, constraint, metric, issue 코드를 추가할 수 있습니다.
+  - lock으로 만든 Problem Definition에서는 기존 part 옆에 새 part를 고정하거나, part가 읽을 선택 입력 필드를 base에 추가하는 것이 여기에 해당합니다. 1.0부터 lock에 고정된 base가 부 버전만큼 올라가면 Problem Definition도 부 버전을 올립니다. 검사는 base가 이렇게 바뀐 경우에만 이를 허용합니다.
+  - 검사는 새 Evaluator를 이전의 모든 case에 실행하고, 이전 버전이 정의한 모든 것에 같은 답을 요구합니다. 따라서 새 버전이 추가한 metric은 비교에서 제외합니다. [buf](https://buf.build/docs/breaking/rules/)가 Protobuf 변경을 검사하는 방식과 같습니다.
+  - base의 부 버전은 다음을 모두 만족할 때 허용합니다. 문서의 변경이 필드 선언을 갖춘 새 선택 입력 필드뿐이고, 모듈이 그대로이며, 이전의 모든 case에 대한 답이 같아야 합니다. base의 모듈은 새 필드를 읽지 않으므로, 새 필드의 의미는 이를 읽는 part가 밝히는 것뿐입니다.
+  - base나 part의 문서 또는 모듈을 그 밖의 방식으로 바꾸면 답이 같은 것만으로는 부족합니다. case는 case가 테스트하는 것이 바뀌지 않았음을 보여 줄 뿐이므로, 검사는 주 버전을 요구합니다.
+  - 1.0 이전에는 [SemVer의 0.x 규칙](https://semver.org/#spec-item-4)처럼 어떤 부 버전이든 호환성을 깰 수 있습니다.
+- **주 버전**에서는 무엇이든 바꿀 수 있습니다. 버전 일치를 판단할 때는 다른 Problem Definition으로 봅니다.
+
+case의 기대 평가 결과를 바꾸거나, 선택 입력을 필수로 만들거나, 어떤 규칙을 규칙과 선택 가능한 constraint 사이에서 옮기는 변경은 breaking입니다. 1.0 이전에는 새 부 버전을, 1.0부터는 새 주 버전을 붙입니다.
+
+## 서버가 버전을 맞추는 방법
+
+서버는 풀기 전에 반드시 요청의 프로토콜 버전과 Problem Definition 버전을 확인해야 합니다(MUST). 제공하지 않는 버전의 요청은 반드시 `VERSION_MISMATCH`로 거부해야 합니다(MUST). 서버는 빠진 의미를 전송 연결이나 대화 기록에서 추론해서는 안 됩니다(MUST NOT).
+
+- **서버가 제공하는 버전.** capability의 `problemDefinitions`는 서버가 제공하는 모든 Problem Definition 버전을 각각의 digest와 함께 나열합니다. 여러 버전을 제공하는 서버는 한 번에 하나씩 설명합니다. 클라이언트는 특정 버전의 capability를 요청하거나, 목록의 첫 번째 버전에 대한 capability를 받습니다([서버가 제공하는 Problem Definition](/ko/specification/draft/server/capability#서버가-제공하는-problem-definition) 참고).
+- **패치 번호는 무시합니다.** 요청의 Problem Definition은 ID, 주 버전, 부 버전이 같은 제공 버전과 일치하며, 패치 번호는 달라도 됩니다. 공개된 패치는 스키마도 숫자도 바꾸지 않기 때문입니다. 한 부 버전의 패치를 여러 개 제공하는 서버는 가장 높은 패치를 적용합니다.
+- **부 버전은 무시하지 않습니다.** 1.1에 대한 요청에는 1.1을 나열한 서버만 답하며, 1.1의 objective, constraint, metric으로 답합니다. 1.3을 제공하는 서버는 1.1과 1.2도 나열할 수 있습니다(MAY). 1.0부터는 이전 부 버전의 패키지가 1.3의 패키지에 포함된다는 것이 입증되기 때문입니다.
+- **결과는 적용한 버전을 밝힙니다.** 모든 결과는 서버가 적용한 정확한 Problem Definition 버전과 digest를 담습니다.
+
+구현은 위 규칙이 정한 경우를 넘어, 주 버전이나 부 버전 번호가 같다는 이유로 두 버전을 호환된다고 취급해서는 안 됩니다(MUST NOT).
+
+## Extension
+
+Extension이나 conformance suite의 `version`은 정확히 일치해야 합니다([Extension](/ko/specification/draft/basic/extensions#버전)).

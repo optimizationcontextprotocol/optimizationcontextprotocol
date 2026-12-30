@@ -1,0 +1,147 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveResult",
+  "solveId": "deliveries-001",
+  "problemDefinition": {
+    "id": "routing.vehicles",
+    "version": "0.3.0",
+    "digest": {
+      "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+    }
+  },
+  "appliedSelection": {
+    "objectives": [
+      {
+        "id": "minimize_total_distance",
+        "weight": 1,
+        "parameters": {"scale": 1}
+      }
+    ],
+    "constraints": [
+      {
+        "id": "weight_capacity",
+        "instanceId": "weight_capacity",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      },
+      {
+        "id": "time_windows",
+        "instanceId": "time_windows",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      },
+      {
+        "id": "shifts",
+        "instanceId": "shifts",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      },
+      {
+        "id": "all_visits_assigned",
+        "instanceId": "all_visits_assigned",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      }
+    ]
+  },
+  "issues": [],
+  "status": "feasible",
+  "termination": "completed",
+  "solution": {
+    "routes": [
+      {
+        "vehicle": "v1",
+        "departure": "2030-01-15T08:45:00Z",
+        "stops": [
+          {"visit": "a", "start": "2030-01-15T09:00:00Z"},
+          {"visit": "b", "start": "2030-01-15T09:07:30Z"}
+        ]
+      },
+      {
+        "vehicle": "v2",
+        "departure": "2030-01-15T08:50:00Z",
+        "stops": [
+          {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+          {"visit": "d", "start": "2030-01-15T09:11:40Z"}
+        ]
+      }
+    ]
+  },
+  "combinedObjective": 16500,
+  "objectiveBound": null,
+  "proof": null,
+  "metrics": [
+    {
+      "id": "total_distance",
+      "unit": "m",
+      "value": 16500,
+      "reason": null
+    },
+    {"id": "total_duration", "unit": "s", "value": 4050, "reason": null},
+    {"id": "vehicles_used", "unit": "1", "value": 2, "reason": null},
+    {"id": "unassigned_visits", "unit": "1", "value": 0, "reason": null},
+    {
+      "id": "unassigned_penalty",
+      "unit": {"fromInput": "/currency"},
+      "value": 0,
+      "reason": null
+    }
+  ],
+  "constraints": [
+    {
+      "id": "weight_capacity",
+      "instanceId": "weight_capacity",
+      "unit": "kg",
+      "violation": 0,
+      "penalty": null,
+      "locations": [],
+      "reason": null
+    },
+    {
+      "id": "time_windows",
+      "instanceId": "time_windows",
+      "unit": "s",
+      "violation": 0,
+      "penalty": null,
+      "locations": [],
+      "reason": null
+    },
+    {
+      "id": "shifts",
+      "instanceId": "shifts",
+      "unit": "s",
+      "violation": 0,
+      "penalty": null,
+      "locations": [],
+      "reason": null
+    },
+    {
+      "id": "all_visits_assigned",
+      "instanceId": "all_visits_assigned",
+      "unit": "1",
+      "violation": 0,
+      "penalty": null,
+      "locations": [],
+      "reason": null
+    }
+  ],
+  "provenance": {
+    "implementation": {"name": "routing.reference", "version": "0.1.0"},
+    "solver": {"name": "ortools", "version": "9.15.6755"},
+    "solveId": "deliveries-001",
+    "solveParameters": {},
+    "limitations": ["Found solutions are feasible, not certified optimal"],
+    "fingerprints": {
+      "input": {
+        "sha256": "30d1a4560cd993d1bbc97ce3e3c06d0cc3b9a49ea23a12e5ab73dcbb007cfdd3"
+      },
+      "selection": {
+        "sha256": "b1a1c2350a4c5e055138e086bd974012ce708024cf255a1545b26f353600dfbc"
+      }
+    }
+  }
+}

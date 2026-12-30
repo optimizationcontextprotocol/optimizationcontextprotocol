@@ -1,0 +1,117 @@
+---
+title: "Registry"
+description: "Problem Definition과 이를 구현한 서버를 찾는 색인입니다. 서버 버전마다 conformance 실행 결과가 함께 있습니다."
+---
+
+OCP Registry는 두 종류의 레코드를 색인합니다. **[Problem Definition](/ko/learn/problem-definitions)**과 이를 구현한 **서버**입니다. Registry는 클라이언트가 처음에 묻는 질문에 답합니다. 이 Problem Definition 버전을 푸는 서버는 어느 것이고, 그 서버들은 conformance를 통과했는가? Registry는 [MCP Registry](https://github.com/modelcontextprotocol/registry)처럼 만들었습니다. 공개 미리보기는 [registry.preview.optimizationcontextprotocol.io](https://registry.preview.optimizationcontextprotocol.io)에서 실행 중입니다. 미리보기이므로 데이터와 API가 바뀔 수 있고, 내용이 초기화될 수 있습니다. 규격과 함께 공개한 Problem Definition과 [참조 서버](/ko/develop/sdks#참조-서버)가 등록되어 있습니다.
+
+## 레코드
+
+**Problem Definition 레코드**는 Problem Definition 버전 하나를 가리킵니다. ID, 버전, 제목, Problem Definition의 [digest](/ko/specification/draft/problem-definitions#digest), 그리고 특정 commit의 git 저장소 폴더처럼 패키지가 있는 위치를 담습니다. digest는 lock을 RFC 8785 형식으로 나타낸 것의 SHA-256입니다.
+
+Registry는 lock으로 조립한 패키지의 사본과, lock이 고정하는 모든 문서의 사본을 보관합니다. base와 각 part, 이들의 모듈과 case, 조합 case, assembler가 여기에 속합니다. 보관하는 문서는 하나하나 digest와 바이트 단위로 대조합니다. 이 Problem Definition을 구현한다고 밝힌 모든 서버의 테스트 자료이기 때문입니다. 새 Problem Definition 버전은 lock이 있어야만 받아들입니다. lock 없이 목록에 있는 것은 첫 릴리스 이전에 [통째로 공개한 버전](/ko/specification/draft/problem-definitions#통째로-공개한-버전)뿐입니다.
+
+**서버 레코드**는 서버 버전 하나를 가리킵니다. 사용하는 프로토콜 버전, 구현하는 Problem Definition 버전과 각각의 digest, 그리고 서버에 접근하는 방법을 담습니다. **remote**는 [HTTP binding](/ko/specification/draft/basic/bindings/http)의 URL입니다. **package**는 설치한 뒤 MCP binding을 쓰는 프로세스로 시작합니다. `routing.vehicles` 참조 서버가 그 예입니다.
+
+```json
+{
+  "name": "io.optimizationcontextprotocol/routing-vehicles",
+  "version": "0.1.0",
+  "description": "Vehicle routing with capacities, time windows, shifts and skills (routing.vehicles 0.3.0 and 0.2.0), solved with OR-Tools routing. A reference server: synthetic data, open-source solver.",
+  "license": "Apache-2.0",
+  "protocolVersions": [
+    "2026-12-31"
+  ],
+  "problemDefinitions": [
+    {
+      "id": "routing.vehicles",
+      "version": "0.3.0",
+      "digest": {
+        "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+      }
+    },
+    {
+      "id": "routing.vehicles",
+      "version": "0.2.0",
+      "digest": {
+        "sha256": "7195af8c7228232613faaac254793e053f709d91a81b25dbd2e495726e50325a"
+      }
+    }
+  ],
+  "packages": [{
+    "registryType": "git",
+    "identifier": "https://github.com/optimizationcontextprotocol/servers",
+    "version": "<commit>",
+    "subfolder": "src/routing-vehicles",
+    "transport": {"type": "stdio", "command": ["uv", "run", "--frozen", "--quiet", "ocp-server-routing-vehicles", "--mcp"]}
+  }]
+}
+```
+
+서버 레코드는 이미 공개된 Problem Definition만, 그것도 같은 digest로만 가리킬 수 있습니다. 이름은 `<namespace>/<name>` 형식이며, 게시자는 GitHub나 자신이 관리하는 도메인으로 namespace의 소유를 증명합니다. 도메인을 뒤집은 namespace(예: `example.com`이면 `com.example`)를 받으려면 게시자가 DNS TXT 레코드나 `/.well-known/` 아래 파일로 도메인을 증명하며, Registry는 Docker Hub의 인증된 게시자(verified publisher)처럼 이를 인증된 게시자로 표시합니다. 참조 서버는 프로토콜 프로젝트용으로 예약된 `io.optimizationcontextprotocol`을 사용합니다.
+
+## 공개하기
+
+Registry에 공개하는 데 쓰는 도구는 아직 공개되지 않았습니다. 그래서 이 페이지는 레코드를 찾고 읽는 방법만 다룹니다. 그때까지는 자신의 공개 저장소에서 definition을 공유하십시오. 저장소를 clone한 사람은 `ocp-definition sync`로 패키지를 복사할 수 있고, [`ocp-definition check`](/ko/develop/create-a-definition#base와-part-작성하기)로 Registry 없이 검사할 수 있습니다.
+
+공개한 버전은 바뀌지 않습니다. 고치려면 새 버전을 공개하며, 한 번 쓴 버전 번호는 다른 내용에 다시 쓰지 않습니다. 버전이 표시되는 방식은 상태로 정합니다. 상태는 `active`, 메시지를 함께 보여 주는 `deprecated`, 더 이상 제공하지 않는 `deleted`입니다.
+
+## 목록에 올리기 전에 검사합니다
+
+Registry는 모든 Problem Definition 버전에 assembly를 포함한 [Problem Definition 검사](/ko/specification/draft/problem-definitions#problem-definition-검사) 전체를 실행하고, 통과한 버전만 목록에 올립니다.
+
+모든 서버 버전은 버전을 고정한 [conformance runner](/ko/develop/conformance)로, 그 서버가 가리키는 Problem Definition의 패키지와 함께 검사합니다. 기본적으로 모든 검사가 통과했거나 적용되지 않는 버전만 목록에 올라가며, 모든 보고서는 통과 여부와 관계없이 공개됩니다. Registry는 서버의 순위를 매기거나 계획이 얼마나 좋은지 판단하지 않습니다.
+
+## Problem Definition 찾기
+
+Problem Definition을 작성하기 전에 이미 맞는 것이 있는지 찾아보십시오. `GET /v0/definitions`는 공개된 모든 Problem Definition 버전을 나열하며, `search`로 목록을 좁힐 수 있습니다. 검색어는 세 글자 이상이어야 하고 대소문자를 구분하지 않습니다. Problem Definition의 ID와 제목, 그리고 objective, constraint, metric, 입력 필드, solution 필드의 ID, 제목, 설명 어디에 있든 찾아냅니다. Problem Definition 자체에는 설명이 없으므로, 사람들이 검색할 만한 단어는 이런 항목의 설명에 넣어야 합니다. ID에 있는 `_`, `/`, `-`는 공백으로도 읽으므로, `lost sales`로 `minimize_lost_sales`라는 objective를 찾을 수 있습니다.
+
+```sh
+curl -s "https://registry.preview.optimizationcontextprotocol.io/v0/definitions?search=lost%20sales"
+```
+
+응답은 일치하는 버전을 `definitions` 아래에 `{"definition": …, "_meta": …}` 형태로, ID 순서대로 나열합니다. 다음 페이지가 있으면 `metadata.nextCursor`가 있습니다.
+
+## 서버 찾기
+
+"`routing.vehicles` 0.3.0을 구현한 서버는 어느 것인가?"에는 요청 하나로 답합니다.
+
+```sh
+curl -s "https://registry.preview.optimizationcontextprotocol.io/v0/servers?definition=routing.vehicles&definition_version=0.3.0"
+```
+
+`search`는 `GET /v0/servers`에서도 쓸 수 있습니다. 서버의 이름, 제목, 설명을 찾고, 서버가 구현하는 Problem Definition에 대해서도 위와 같은 항목을 모두 찾습니다. 따라서 `GET /v0/servers?search=time%20windows`는 시간 창 constraint가 있는 Problem Definition의 서버를 나열합니다.
+
+클라이언트는 모든 서버를 검사할 때 쓰는 것과 같은 Problem Definition 패키지 파일을 Registry에서 받을 수 있습니다.
+
+```sh
+curl -s https://registry.preview.optimizationcontextprotocol.io/v0/definitions/routing.vehicles/versions/0.3.0/files/                  # the list, with each file's SHA-256
+curl -s https://registry.preview.optimizationcontextprotocol.io/v0/definitions/routing.vehicles/versions/0.3.0/files/definition.json   # one file
+```
+
+Python SDK는 패키지 전체를 내려받고 모든 파일을 digest와 대조합니다.
+
+```sh
+uv run ocp-definition fetch https://registry.preview.optimizationcontextprotocol.io routing.vehicles@0.3.0 --into definitions
+```
+
+각 서버 버전의 conformance 보고서는 레코드 주소 뒤에 `/conformance`를 붙인 주소에 있습니다. 서버 이름의 `/`는 `%2F`로 적습니다.
+
+```sh
+curl -s https://registry.preview.optimizationcontextprotocol.io/v0/servers/io.optimizationcontextprotocol%2Frouting-vehicles/versions/0.1.0/conformance
+```
+
+## Registry는 선택 사항입니다
+
+클라이언트는 Registry 없이도 서버를 사용할 수 있고, Problem Definition도 Registry 없이 사용할 수 있습니다. 서버는 capability에서 Problem Definition의 스키마와 digest를 제공하며, 클라이언트는 digest로 두 서버가 정확히 같은 Problem Definition을 쓰는지 알 수 있습니다. Registry는 클라이언트가 서버를 찾고 conformance를 확인하도록 돕지만, 의미를 더하지는 않습니다. 조직은 같은 레코드 형식과 자체 등록 정책으로 비공개 Registry를 운영할 수 있습니다.
+
+## 다음 단계
+
+<CardGroup cols={2}>
+  <Card title="Conformance 확인하기" icon="list-check" href="/ko/develop/conformance">
+    목록에 오른 모든 서버가 통과하는 검사
+  </Card>
+  <Card title="Problem Definition 만들기" icon="file-code" href="/ko/develop/create-a-definition">
+    새 문제를 다른 사람도 쓸 수 있는 패키지로 만들기
+  </Card>
+</CardGroup>

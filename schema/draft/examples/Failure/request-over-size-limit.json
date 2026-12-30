@@ -1,0 +1,17 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Failure",
+  "solveId": null,
+  "error": {
+    "code": "LIMIT_EXCEEDED",
+    "message": "The request is larger than this server accepts over HTTP",
+    "retryable": false,
+    "issues": [
+      {
+        "code": "LIMIT_EXCEEDED",
+        "path": "",
+        "message": "The request body is 20971520 bytes; this server accepts at most 16777216 bytes over HTTP (sizeLimits.http.maxRequestBytes)"
+      }
+    ]
+  }
+}

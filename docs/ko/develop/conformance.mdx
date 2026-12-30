@@ -1,0 +1,153 @@
+---
+title: "Conformance 확인하기"
+description: "서버에 conformance runner를 실행하고, 보고서를 계층별로 읽고, 통과가 보여 주는 것과 보여 주지 않는 것을 알아봅니다."
+---
+
+[conformance runner](https://github.com/optimizationcontextprotocol/conformance)는 실행 중인 OCP 서버를 HTTP나 MCP로, 일반 클라이언트가 보는 방식 그대로 블랙박스 검사합니다. runner는 conformance 보고서를 작성합니다. 보고서에는 실행한 모든 검사, 그 결과, 근거가 되는 규칙이 담깁니다. 보고서 형식과 네 계층은 규격의 [Conformance](/ko/specification/draft/conformance) 페이지가 정의합니다. 이 페이지는 runner를 실행하는 방법과 그 출력을 읽는 방법을 보여 줍니다.
+
+### 사전 요구 사항
+
+- Python 3.12 이상과 [uv](https://docs.astral.sh/uv/)
+- 실행 중인 서버(예: [서버 만들기](/ko/develop/build-server)에서 만든 서버)와, 그 서버가 제공하는 [Problem Definition](/ko/learn/problem-definitions) 패키지의 사본
+
+## 실행하기
+
+<Steps>
+  <Step title="runner 설치하기">
+    ```bash
+    git clone https://github.com/optimizationcontextprotocol/conformance
+    cd conformance
+    uv sync
+    ```
+  </Step>
+  <Step title="서버 시작하기">
+    ```bash
+    uv run --directory ../routing-server python routing_server/server.py --http 8000
+    ```
+  </Step>
+  <Step title="검사 실행하기">
+    runner에 서버 주소와, 서버가 제공하는 Problem Definition 패키지의 폴더를 알려 줍니다. runner는 서버가 제공하는 것과 ID·버전이 같은 패키지가 있을 때에만 Problem Definition의 case를 테스트하며, 패키지의 파일은 digest와 일치해야 합니다.
+
+    <Tabs>
+      <Tab title="HTTP">
+        ```bash
+        uv run ocp-conformance --http http://127.0.0.1:8000 \
+          --definition ../routing-server/routing_server/routing.vehicles/0.3.0
+        ```
+      </Tab>
+      <Tab title="MCP">
+        MCP 호스트처럼 runner가 서버를 직접 시작합니다.
+
+        ```bash
+        uv run ocp-conformance --definition ../routing-server/routing_server/routing.vehicles/0.3.0 \
+          --mcp-command "uv run --directory ../routing-server python routing_server/server.py"
+        ```
+      </Tab>
+    </Tabs>
+
+    `--json`을 붙이면 보고서를 [`Conformance`](/specification/draft/schema#conformance) 메시지로 받습니다. 종료 코드는 모든 검사가 통과했거나 적용되지 않을 때에만 0입니다.
+  </Step>
+</Steps>
+
+## 보고서 읽기
+
+[서버 만들기](/ko/develop/build-server)의 first-fit 서버에 대한 보고서는 검사별 줄을 빼면 다음과 같습니다.
+
+```text
+OCP 2026-12-31 conformance of first-fit-routing 0.1.0 over HTTP: http://127.0.0.1:8000
+Artifact: not given (--artifact)
+
+Protocol: 32 pass, 8 not applicable
+Problem definition: input: 12 pass, 3 not applicable
+Problem definition: evaluation: 90 pass, 17 not applicable
+Capability: 18 pass, 14 not applicable
+
+By base and part (the problem definition checks judged under each)
+  base routing.vehicles 0.3.0: 47 pass
+  lock routing.vehicles 0.3.0: 34 pass, 6 not applicable
+  constraint time_windows 0.1.0: 5 pass
+  ...
+
+Outside the definition routing.vehicles 0.3.0 (listed, not checked; no effect on the result)
+  Nothing: the server declares nothing of its own.
+
+Result: every check passed or does not apply.
+```
+
+계층마다 묻는 질문이 다르며, 서버는 한 계층을 통과하고 다른 계층에서 실패할 수 있습니다.
+
+**프로토콜(Protocol).** 서버가 OCP를 사용하는가? runner는 capability를 읽고, 모르는 필드, 중복된 selection, 지원하지 않는 버전처럼 거부되어야 하는 요청을 보내고, 서버가 solve job을 제공하면 실행하고, 모든 응답에 대해 Core 유효성, 되돌려 준 solve ID, 적용된 selection, binding의 프레이밍을 검사합니다.
+
+**Problem Definition: 입력(Problem definition: input).** 서버가 Problem Definition과 같은 방식으로 입력을 읽는가? 패키지의 각 입력 case를 validate로 보내며, 서버의 응답은 기대한 issue와 일치해야 합니다.
+
+**Problem Definition: 평가(Problem definition: evaluation).** 서버가 Problem Definition과 같은 방식으로 계획을 측정하는가? 각 평가 case를 evaluate로 보내며, 응답은 Problem Definition의 일치 허용 오차 안에서 일치해야 합니다. runner는 각 case의 입력을 풀게 한 다음, 서버가 낸 계획을 [참조 Evaluator](/ko/learn/problem-definitions#참조-evaluator)로 확인하기도 합니다. `feasible`로 보고한 계획은 모든 규칙과 hard constraint를 지켜야 하고, 보고한 모든 수치는 Evaluator의 값과 같고 단위는 Problem Definition이 선언한 단위여야 합니다. 서버가 `optimal`이나 `infeasible`을 주장하거나 bound를 보고하면, runner는 Problem Definition의 case에 있는 계획 중 입력이 같은 것을 모두 같은 selection으로 측정합니다. 모든 규칙과 hard constraint를 지키는 case 계획이 있으면 `infeasible` 주장은 반박됩니다. 그 계획이 허용 오차를 넘어 더 좋으면 `optimal` 주장이나 bound도 반박됩니다. 그러므로 Problem Definition을 작성할 때는 알고 있는 가장 좋은 계획을 case에 넣으십시오. 이 검사의 비교 대상이 바로 그 계획입니다.
+
+**Capability.** 서버가 선언한 대로 동작하는가? 서버가 제공하는 스키마와 digest는 패키지의 것이어야 합니다. 선언한 selection은 받아들이고, 선언하지 않은 selection과 예산을 벗어난 시간 제한은 거부해야 합니다. 선언한 크기 제한도 지켜져야 합니다. runner에는 아직 공개되지 않은 두 Extension의 검사도 있습니다. 문서를 참조로 보내는 Extension과 탐색 진행을 보고하는 Extension입니다. 둘 다 선언하지 않은 서버에는 적용되지 않습니다.
+
+모든 검사 줄은 자신이 적용하는 규칙을 링크와 함께 밝히므로, 실패하면 어긴 규격 문단을 바로 찾을 수 있습니다.
+
+## 적용되지 않음과 테스트하지 않음
+
+통과도 실패도 아닌 결과가 두 가지 있으며, 의미가 서로 다릅니다.
+
+**적용되지 않음(not applicable)** 은 서버가 선언한 내용 때문에 검사가 해당하지 않는다는 뜻입니다. 이 서버는 solve job을 제공하지 않으므로 job 검사는 적용되지 않습니다. constraint를 hard로만 받아들이므로, constraint를 soft로 선택하는 Problem Definition의 case도 적용되지 않습니다.
+
+```text
+  n/a   job-lifecycle: jobSupport is forbidden
+  n/a   evaluation-case/unassigned-visit-soft [constraint all_visits_assigned 0.1.0]: the case selects constraint all_visits_assigned soft, a hardness its declaration does not support (hard)
+```
+
+좁게 제공하는 것도 허용되지만, 보고서는 Problem Definition을 얼마나 테스트했는지 보여 줍니다. 더 많이 제공할수록 더 많은 case가 적용됩니다.
+
+**테스트하지 않음(not tested)** 은 runner가 검사를 실행할 수 없었다는 뜻입니다. 이는 결코 통과로 세지 않습니다. 예를 들어 `--definition` 없이 실행하면 runner에 case를 가져올 패키지가 없습니다. 그래서 서버가 입력을 올바르게 읽는지, 계획을 올바르게 측정하는지 검사할 수 없습니다. 실패가 0건이어도 결과는 "does not conform"입니다.
+
+```text
+  ----  input-cases: no package for routing.vehicles 0.3.0 was given (--definition; given: none)
+  ----  evaluation-cases: no package for routing.vehicles 0.3.0 was given (--definition; given: none)
+  ...
+Result: does not conform. 0 failed, 16 not tested (not tested is not a pass).
+```
+
+적용되는 case가 하나도 없는 Problem Definition 계층도 테스트하지 않은 것으로 보며, 보고서는 모든 case를 적용되지 않은 이유와 함께 나열합니다.
+
+## Problem Definition 밖의 것
+
+보고서는 Problem Definition 밖에 있는 것도 나열합니다. 서버가 자신의 접두사로 추가한 objective, constraint, metric, 벤더 데이터입니다. 서버는 Problem Definition이 선택 사항으로 둔 입력을 필수로 요구하지 않으며, 입력 계층이 이를 검사합니다. 입력이 더 필요한 서버는 그 입력을 벤더 데이터로 읽습니다. 서버 자체의 objective나 constraint, 또는 Problem Definition에 고정된 벤더 part에 쓰는 데이터입니다. 이들은 서버가 선언한 것이며 Problem Definition과 대조해 검사하지 않습니다. 어떤 결과도 바꾸지 않지만, 서버를 비교하는 클라이언트에게는 알아 둘 만한 정보입니다.
+
+자체 constraint를 제공하는 서버의 보고서에는 다음 내용이 추가됩니다.
+
+```json
+"outsideDefinition": [
+  {
+    "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+    "declaredByServer": [
+      {
+        "kind": "constraint",
+        "id": "com.example/driver_breaks",
+        "definition": "Each driver takes a 30-minute break within every 4.5 hours of driving"
+      }
+    ]
+  }
+]
+```
+
+## 통과가 보여 주지 않는 것
+
+runner는 서버의 응답만 봅니다. solve가 시간 제한을 넘겨 탐색했는지, `optimal` proof가 case에 있는 계획과 비교하는 것을 넘어 수학적으로 타당한지, job ID를 추측할 수 있는지는 볼 수 없습니다. 통과는 패키지에 있는 case만 다룹니다. 통과는 인수(acceptance)가 아니며, 계획이 얼마나 좋은지에 대해서는 아무것도 말하지 않습니다. conformance는 서버가 프로토콜을 따른다는 것을 보여 주고, 얼마나 잘 푸는지는 벤치마크가 보여 줍니다.
+
+## 다음 단계
+
+<CardGroup cols={2}>
+  <Card title="서버 만들기" icon="server" href="/ko/develop/build-server">
+    이 페이지에서 검사한 서버
+  </Card>
+  <Card title="규격: conformance" icon="book" href="/ko/specification/draft/conformance">
+    계층과 보고서 형식
+  </Card>
+  <Card title="Problem Definition 만들기" icon="file-code" href="/ko/develop/create-a-definition">
+    서버를 만들기 전에 Problem Definition을 테스트합니다
+  </Card>
+  <Card title="Registry" icon="database" href="/ko/develop/registry">
+    conformance 보고서가 서버와 함께 공개되는 곳
+  </Card>
+</CardGroup>

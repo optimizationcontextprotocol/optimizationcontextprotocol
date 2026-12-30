@@ -1,0 +1,23 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "GetInputSchemaResult",
+  "problemDefinition": {
+    "id": "routing.vehicles",
+    "version": "0.3.0",
+    "digest": {
+      "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+    }
+  },
+  "valid": false,
+  "appliedSelection": null,
+  "inputSchema": null,
+  "requiredFields": [],
+  "recommendedFields": [],
+  "issues": [
+    {
+      "code": "UNSUPPORTED_SELECTION",
+      "path": "/objectives/0/id",
+      "message": "Objective minimize_total_duration is not offered"
+    }
+  ]
+}

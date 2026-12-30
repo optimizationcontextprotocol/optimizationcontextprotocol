@@ -1,0 +1,311 @@
+---
+title: "OCP 서버 만들기"
+sidebarTitle: "서버 만들기"
+description: "Python SDK와 직접 만든 solver로 routing.vehicles Problem Definition을 제공하고, conformance runner로 검사합니다."
+---
+
+이 튜토리얼에서는 차량 경로 문제를 다루는 [Problem Definition](/ko/learn/problem-definitions)인 [`routing.vehicles`](/ko/problems/routing-vehicles-0-3) 0.3.0을 푸는 OCP 서버를 만들고, HTTP와 MCP로 실행합니다. solver는 일부러 단순하게 만듭니다. 각 배송을 아직 여유가 있는 첫 번째 차량에 싣습니다. 중요한 것은 SDK가 그 주변에서 하는 일입니다.
+
+### 직접 작성하는 것과 SDK가 하는 일
+
+직접 작성하는 것은 두 가지입니다.
+
+- **offer**: 서버가 제공하는 것으로, 서버의 [capability](/ko/specification/draft/server/capability)가 됩니다.
+- **solver**: 유효한 요청 하나를 받아 계획 하나를 제안하는 함수입니다.
+
+[Python SDK](https://github.com/optimizationcontextprotocol/python-sdk)는 그 주변에서 규격이 요구하는 나머지를 모두 처리합니다. Problem Definition의 스키마와 digest를 제공하고, 모든 요청을 검사합니다. 제안된 계획에 Problem Definition의 [참조 Evaluator](/ko/learn/problem-definitions#참조-evaluator)를 실행하고, Evaluator가 측정한 값으로 상태를 정하고, 적용된 selection과 provenance를 채웁니다. solve job을 실행하고, 이 모든 것을 HTTP와 MCP로 전달하는 일도 SDK가 맡습니다.
+
+solver는 계획이 실행 가능한지(feasible) 판단하지 않습니다. solver는 제안하고, Evaluator는 측정하고, SDK는 보고합니다.
+
+### 사전 요구 사항
+
+- Python 3.12 이상과 [uv](https://docs.astral.sh/uv/)
+- Git
+- 차량 경로 문제를 알면 도움이 되지만, 여기서 만드는 solver에는 필요하지 않습니다
+
+## 환경 설정하기
+
+SDK는 [PyPI](https://pypi.org/project/ocp-sdk/)에서 설치합니다. 규격 저장소(Problem Definition 패키지가 들어 있습니다)와 conformance runner를 나란히 clone하고, 그 옆에 프로젝트를 만든 뒤 SDK를 추가합니다.
+
+```bash
+git clone https://github.com/optimizationcontextprotocol/optimizationcontextprotocol
+git clone https://github.com/optimizationcontextprotocol/conformance
+
+mkdir routing-server && cd routing-server
+uv init --bare
+uv add "ocp-sdk[mcp]"
+```
+
+`mcp` extra는 MCP binding을 추가합니다. HTTP에는 표준 라이브러리만 있으면 됩니다.
+
+## Problem Definition을 서버에 복사하기
+
+서버는 Problem Definition 패키지의 사본을 제공하며, 이 사본은 손으로 고치지 않습니다. SDK의 `ocp-definition sync`는 규격 저장소 checkout에서 패키지를 복사하고 commit을 기록합니다.
+
+```bash
+uv run ocp-definition sync ../optimizationcontextprotocol routing.vehicles@0.3.0 routing_server/routing.vehicles
+```
+
+이제 `routing_server/routing.vehicles/0.3.0/`에 `definition.json`, Evaluator, case가 있습니다. 테스트에서는 같은 명령을 `--check`와 함께 실행하십시오. 사본이 규격과 더 이상 일치하지 않으면 종료 코드 1로 끝납니다.
+
+## 서버 만들기
+
+`routing_server/server.py`를 만듭니다. 전체 파일을 아래에서 세 부분으로 나누어 보여 줍니다.
+
+### offer
+
+offer는 서버가 받아들이는 것을 밝힙니다. 이 offer는 총 거리만 최적화하고, Problem Definition의 constraint 다섯 개를 hard로 받아들이며, 클라이언트가 그대로 쓸 수 있는 selection을 권장합니다.
+
+```python routing_server/server.py
+"""An OCP server for routing.vehicles 0.3.0: first-fit routes, built with the OCP Python SDK."""
+
+import argparse
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from ocp_sdk import ConstraintOffer, Offer, Proposal, Server, SolveTask
+
+PACKAGE = Path(__file__).parent / "routing.vehicles" / "0.3.0"
+NO_SHIFT_START = datetime(2030, 1, 1, tzinfo=UTC)  # when a vehicle has no shift
+
+OFFER = Offer(
+    server_info={"name": "first-fit-routing", "version": "0.1.0"},
+    solver_info={"name": "first-fit", "version": "0.1.0"},
+    objectives=["minimize_total_distance"],
+    constraints=[
+        ConstraintOffer("weight_capacity"),
+        ConstraintOffer("volume_capacity"),
+        ConstraintOffer("time_windows"),
+        ConstraintOffer("shifts"),
+        ConstraintOffer("all_visits_assigned"),
+    ],
+    suggested_selection={
+        "objectives": [{"id": "minimize_total_distance", "weight": 1}],
+        "constraints": [
+            {"id": "weight_capacity", "hardness": "hard"},
+            {"id": "time_windows", "hardness": "hard"},
+            {"id": "shifts", "hardness": "hard"},
+            {"id": "all_visits_assigned", "hardness": "hard"},
+        ],
+    },
+    budget={"minTimeLimitMs": 1, "maxTimeLimitMs": 60000},
+    limitations=["First fit in input order: no search, plans are never claimed optimal"],
+)
+```
+
+`ConstraintOffer("time_windows")`는 이 constraint를 hard로만 받아들이며, `ConstraintOffer("time_windows", ("hard", "soft"))`는 둘 다 받아들입니다. offer 밖의 것을 요청한 클라이언트는 solver가 호출되기 전에 `UNSUPPORTED_SELECTION`을 받습니다. `limitations`는 서버가 하지 않는 일을 클라이언트에게 평이한 말로 알려 줍니다.
+
+### solver
+
+solver는 `SolveTask`를 받습니다. 여기에는 입력, 기본값이 모두 채워진 objective와 constraint, solve 매개변수, 시간 예산이 들어 있습니다. solver는 `Proposal`을 반환합니다. 여기에는 Problem Definition의 형식을 따르는 solution과 탐색이 끝난 이유가 들어 있습니다.
+
+```python routing_server/server.py
+def solve(task: SolveTask) -> Proposal:
+    problem = task.input
+    selected = {constraint["id"] for constraint in task.constraints}
+    dimensions = [d for d in ("weight", "volume") if f"{d}_capacity" in selected]
+    vehicles = {vehicle["id"]: vehicle for vehicle in problem["vehicles"]}
+    loads = {vehicle_id: dict.fromkeys(dimensions, 0) for vehicle_id in vehicles}
+    sequences = {vehicle_id: [] for vehicle_id in vehicles}
+
+    # Put each visit on the first vehicle allowed to serve it that still has room.
+    for visit in problem["visits"]:
+        if task.should_stop():
+            return Proposal(solution=None, termination="time_limit")
+        demand = visit.get("demand", {})
+        for vehicle_id, vehicle in vehicles.items():
+            if visit.get("preassignedVehicle", vehicle_id) != vehicle_id:
+                continue
+            if not set(visit.get("requiredSkills", [])) <= set(vehicle.get("skills", [])):
+                continue
+            load, capacity = loads[vehicle_id], vehicle["capacity"]
+            fits = all(load[d] + demand.get(d, 0) <= capacity.get(d, float("inf")) for d in dimensions)
+            if fits or "preassignedVehicle" in visit:
+                sequences[vehicle_id].append(visit)
+                for d in dimensions:
+                    load[d] += demand.get(d, 0)
+                break
+
+    # Serve each route's visits in order, each as early as its time window allows.
+    nodes = {node: i for i, node in enumerate(problem["matrix"]["nodes"])}
+    durations = problem["matrix"]["durations"]
+    routes = []
+    for vehicle_id, visits in sequences.items():
+        if not visits:
+            continue
+        shift = vehicles[vehicle_id].get("shift")
+        departure = datetime.fromisoformat(shift["start"]) if shift else NO_SHIFT_START
+        clock, here, stops = departure, problem["depot"], []
+        for visit in visits:
+            start = clock + timedelta(seconds=durations[nodes[here]][nodes[visit["id"]]])
+            if "timeWindow" in visit:
+                start = max(start, datetime.fromisoformat(visit["timeWindow"]["start"]))
+            stops.append({"visit": visit["id"], "start": start.isoformat()})
+            clock = start + timedelta(seconds=visit.get("serviceTime", 0))
+            here = visit["id"]
+        routes.append({"vehicle": vehicle_id, "departure": departure.isoformat(), "stops": stops})
+    return Proposal(solution={"routes": routes}, termination="completed")
+```
+
+눈여겨볼 점이 세 가지 있습니다.
+
+- **Problem Definition의 규칙을 지킵니다.** 필요한 기술(skill)이 있는 방문지는 그 기술을 가진 차량에만, 미리 배정된 방문지는 배정된 차량에만 갑니다. 규칙을 어긴 계획은 계획이 아닙니다. SDK는 그런 계획을 반환하지 않으며, 호출은 `EXECUTION_ERROR`로 실패합니다.
+- **모든 constraint를 지키지는 않습니다.** first fit은 시간 창이나 근무 종료 시각을 놓칠 수 있습니다. 이는 허용됩니다. Evaluator가 계획을 측정하고, hard constraint를 어겼다면 SDK는 위반량과 위반 위치와 함께 상태를 `unknown`으로 보고합니다. `feasible`로 보고하지 않습니다.
+- **멈추라고 하면 멈춥니다.** `task.should_stop()`은 시간 제한에 도달하거나 job이 취소되면 true가 됩니다. 실제 solver는 `task.time_left_s()`를 자신의 시간 제한으로 넘깁니다. `termination`은 `completed`, `time_limit`, `search_limit`, `cancelled`, `search_exhausted` 중 하나입니다.
+
+solver에서 예외가 발생하면 클라이언트는 짧은 메시지가 담긴 `EXECUTION_ERROR`를 받으며, traceback은 받지 않습니다. SDK는 traceback을 서버 프로세스의 표준 오류에 기록하므로, 문제가 생기면 그곳을 먼저 확인하십시오.
+
+계획이 최적이라고 주장하려면, 최적성을 증명하는 solver가 `Proposal(..., claim="optimal", objective=..., bound=...)`를 반환합니다. SDK는 평가 결과가 이와 일치할 때에만 `optimal`을 보고합니다. 이 solver는 아무것도 주장하지 않으므로 계획은 기껏해야 `feasible`입니다.
+
+### 서버 실행 코드
+
+마지막 부분은 `Server`를 만들고, 표준 입출력에서 MCP로 또는 로컬 포트에서 HTTP로 제공합니다.
+
+```python routing_server/server.py
+def main() -> None:
+    parser = argparse.ArgumentParser(description="A first-fit OCP server for routing.vehicles 0.3.0")
+    parser.add_argument("--http", type=int, metavar="PORT", help="serve HTTP on 127.0.0.1:PORT")
+    args = parser.parse_args()
+    server = Server(PACKAGE, OFFER, solve)
+    if args.http:
+        from ocp_sdk.http_binding import serve_http
+
+        serve_http(server, args.http)
+    else:
+        from ocp_sdk.mcp_binding import serve_mcp
+
+        serve_mcp(server)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+이 서버는 [Extension](/ko/specification/draft/basic/extensions)을 선언하지 않습니다. Extension이 있는 서버는 `Server(..., extensions=[...])`로 넘깁니다.
+
+## 같은 프로세스에서 시험하기
+
+네트워크로 실행하기 전에, 같은 프로세스 안에서 서버를 호출해 봅니다. [클라이언트가 OCP 서버를 사용하는 방법](/ko/learn/client-exchange)의 배송 문제, 즉 그 solve 요청의 `input`을 `deliveries.json`으로 저장합니다. 그런 다음 `routing_server/try_it.py`를 만듭니다.
+
+```python routing_server/try_it.py
+import json
+from pathlib import Path
+
+from ocp_sdk import Client, InProcessTransport, Server
+from server import OFFER, PACKAGE, solve
+
+client = Client(InProcessTransport(Server(PACKAGE, OFFER, solve)))
+capability = client.get_capability()
+request = Client.solve_request(capability, input=json.loads(Path("deliveries.json").read_text()))
+result = client.solve(request)
+print(result["status"], result["combinedObjective"])
+print(json.dumps(result["solution"], indent=2))
+```
+
+```bash
+uv run python routing_server/try_it.py
+```
+
+```text
+feasible 16500.0
+{
+  "routes": [
+    {
+      "vehicle": "v1",
+      "departure": "2030-01-15T08:00:00+00:00",
+      "stops": [
+        {
+          "visit": "a",
+          "start": "2030-01-15T09:00:00+00:00"
+        },
+        ...
+```
+
+차량 `v1`은 `a`와 `b`를, 차량 `v2`는 냉장 배송 `c`와 그다음 `d`를 맡습니다. 모두 16500m이고 시간 창과 근무 시간을 모두 지키므로 상태는 `feasible`입니다.
+
+## 실행하기
+
+<Tabs>
+  <Tab title="HTTP">
+    ```bash
+    uv run python routing_server/server.py --http 8000
+    ```
+
+    서버는 `127.0.0.1:8000`에서만 요청을 받습니다. curl로 시험해 봅니다.
+
+    ```bash
+    curl http://127.0.0.1:8000/v1/capability
+    ```
+
+    내 컴퓨터 밖에서 접근할 수 있는 서버의 인증, TLS, quota는 OCP가 아니라 서버를 배포하는 방식에 속합니다.
+  </Tab>
+  <Tab title="MCP">
+    ```bash
+    uv run python routing_server/server.py
+    ```
+
+    서버는 표준 입출력으로 MCP를 사용하며, `ocp_solve`처럼 OCP 작업마다 도구가 하나씩 있습니다. MCP 호스트는 이 명령으로 서버를 시작합니다. Python에서는 SDK의 `McpTransport`가 같은 일을 합니다([서버 호출하기](/ko/develop/call-a-server) 참고).
+  </Tab>
+</Tabs>
+
+### HTTP binding이 대신 처리하는 것
+
+SDK의 HTTP 서버는 [HTTP binding](/ko/specification/draft/basic/bindings/http)의 규칙을 지키므로, 직접 신경 쓰지 않아도 됩니다.
+
+- **크기 제한.** offer의 `http_limits`에서 다른 값을 정하지 않으면, capability의 `sizeLimits.http`에 요청 16MiB와 응답 16MiB를 선언합니다. 제한을 넘는 요청 본문은 최대 16MiB까지 더 읽고 버립니다. 그래서 클라이언트는 연결이 끊기는 대신 `LIMIT_EXCEEDED`가 담긴 `413`을 받습니다.
+- **루프백 전용.** 127.0.0.1에서만 요청을 받고, Host 헤더가 이 주소를 가리키는지 확인하며, Origin 헤더가 있는 요청은 `FORBIDDEN`으로 거부합니다. 따라서 같은 컴퓨터의 브라우저에 열린 웹 페이지가 서버를 호출할 수 없습니다.
+- **로그.** 요청마다 메서드와 경로를 기록합니다. 요청 본문, 예외, 자격 증명은 기록하지 않습니다.
+
+MCP binding은 서버를 별도 프로세스로 실행하고 공식 Python MCP 클라이언트 2.3.0과 MCP 프로토콜 버전 2026-07-28로 테스트했습니다. 다른 호스트와 프로토콜 버전은 테스트하지 않았습니다.
+
+## Conformance 확인하기
+
+[conformance runner](/ko/develop/conformance)는 실행 중인 서버를 블랙박스로 검사합니다. 서버를 HTTP로 실행해 둔 상태에서, runner 폴더에서 다음을 실행합니다.
+
+```bash
+cd ../conformance
+uv run ocp-conformance --http http://127.0.0.1:8000 \
+  --definition ../routing-server/routing_server/routing.vehicles/0.3.0
+```
+
+합계는 다음과 같습니다. runner가 새 버전이면 검사 수가 더 많을 수 있습니다.
+
+```text
+OCP 2026-12-31 conformance of first-fit-routing 0.1.0 over HTTP: http://127.0.0.1:8000
+Protocol: 32 pass, 8 not applicable
+Problem definition: input: 12 pass, 3 not applicable
+Problem definition: evaluation: 90 pass, 17 not applicable
+Capability: 18 pass, 14 not applicable
+Result: every check passed or does not apply.
+```
+
+적용되지 않는 검사는 offer가 제외한 것들입니다. 이 서버가 실행하지 않는 solve job, constraint를 soft로 선택하거나, 다른 objective를 선택하거나, objective에 순위를 두는 Problem Definition의 case, 이 서버가 선언하지 않은 Extension의 검사, 그리고 서버와 Problem Definition 어느 쪽도 키를 선언하지 않아 해당하지 않는 벤더 데이터 검사입니다. 더 많이 제공할수록 Problem Definition을 더 많이 검사합니다. 같은 검사를 MCP로 실행하면 다음과 같습니다.
+
+```bash
+uv run ocp-conformance --definition ../routing-server/routing_server/routing.vehicles/0.3.0 \
+  --mcp-command "uv run --directory ../routing-server python routing_server/server.py"
+```
+
+## 여기서 더 나아가기
+
+- **실제 solver.** [최적화 solver 사용하기](/ko/develop/use-a-solver)에서 first fit을 OR-Tools로 바꾸는 과정을 차례로 설명합니다. [참조 서버](https://github.com/optimizationcontextprotocol/servers)는 공개된 각 Problem Definition을 오픈 소스 solver로 풀며, 입력을 solver의 모델로 옮기는 방법을 보여 줍니다.
+- **solve job.** offer에 `job_support="optional"`을 설정하면 클라이언트가 오래 걸리는 solve를 백그라운드에서 실행할 수 있습니다.
+- **soft constraint와 더 많은 objective.** `("hard", "soft")`를 받아들이고 탐색에서 penalty를 따져 봅니다. penalty와 combined objective 값은 SDK가 계산합니다.
+- **case로 테스트하기.** `ocp_sdk.testing`은 직접 만든 테스트 모음에서 서버의 응답을 Problem Definition의 case와 비교합니다. [SDK 참조 문서](https://github.com/optimizationcontextprotocol/python-sdk/blob/main/docs/reference.md#vendor-the-definition-and-test-against-its-cases)를 참고하십시오.
+
+## 다음 단계
+
+<CardGroup cols={2}>
+  <Card title="서버 호출하기" icon="laptop-code" href="/ko/develop/call-a-server">
+    클라이언트에서 서버를 사용하고 결과를 확인합니다
+  </Card>
+  <Card title="Conformance 확인하기" icon="list-check" href="/ko/develop/conformance">
+    conformance 보고서를 계층별로 읽습니다
+  </Card>
+  <Card title="결과와 solve job" icon="clipboard-check" href="/ko/learn/results-and-jobs">
+    서버의 결과가 클라이언트에게 알려 주는 것
+  </Card>
+  <Card title="routing.vehicles" icon="truck" href="/ko/problems/routing-vehicles-0-3">
+    Problem Definition의 모든 필드, 규칙, constraint
+  </Card>
+</CardGroup>

@@ -1,0 +1,101 @@
+---
+title: "Put a server online"
+description: "Publish an OCP server beyond your own machine, behind a reverse proxy that adds TLS and access control."
+---
+
+A server built with the Python SDK listens only on `127.0.0.1`, so only programs on the same machine can reach it. To let others call it, run a reverse proxy on that machine. The proxy adds what OCP leaves to the deployment: TLS, access control and limits on how often someone may call.
+
+This page publishes the [routing reference server](/develop/sdks#reference-servers) with [nginx](https://nginx.org), over HTTP and over MCP. Your own server works the same way.
+
+## Start the server
+
+Run both bindings from one process, each on its own local port:
+
+```bash
+uv run --directory servers/src/routing-vehicles ocp-server-routing-vehicles --http 8000 --mcp-http 8001
+```
+
+Keep it running with your system's service manager, and let it restart when it stops. Solve jobs are kept in memory, so a restart loses them.
+
+## Configure the proxy
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name ocp.example.org;
+  ssl_certificate     /etc/ssl/ocp.example.org.pem;
+  ssl_certificate_key /etc/ssl/ocp.example.org.key;
+
+  client_max_body_size 16m;     # the server's own sizeLimits; nginx allows 1 MB by default
+  proxy_read_timeout 120s;      # longer than the longest solve; 60 seconds by default
+
+  location = /routing-vehicles/mcp {
+    proxy_set_header Host 127.0.0.1:8001;
+    proxy_set_header Origin "";
+    proxy_pass http://127.0.0.1:8001/mcp;
+  }
+
+  location /routing-vehicles/ {
+    proxy_set_header Host 127.0.0.1:8000;
+    proxy_set_header Origin "";
+    proxy_pass http://127.0.0.1:8000/;
+  }
+}
+```
+
+Four settings decide whether it works:
+
+| Setting | Why | Without it |
+| --- | --- | --- |
+| `Host` is the local address | The server refuses a request that names another host, so that a web page cannot reach it through a visitor's browser | `FORBIDDEN` over HTTP, `Invalid Host header` (421) over MCP |
+| `Origin` is empty | The server refuses requests a browser sends for a web page | `FORBIDDEN` |
+| `client_max_body_size` is at least the server's limit | A routing request with 400 visits is about 1.6 MiB | The proxy answers 413 with a page of its own, which is not an OCP message |
+| `proxy_read_timeout` is longer than the longest solve | A solve keeps its call open until it ends | The proxy answers 504 while the server still works |
+
+The size limit a server declares is in its [capability](/specification/draft/server/capability#size-limits), under `sizeLimits`. For solves that take minutes, use [solve jobs](/learn/results-and-jobs): each call is short, whatever the solve takes.
+
+## Check it from another machine
+
+```bash
+ocp-call --http https://ocp.example.org/routing-vehicles capability
+ocp-call --mcp-url https://ocp.example.org/routing-vehicles/mcp capability
+```
+
+Then run a solve with `--verify`, as in [Call a server](/develop/call-a-server#from-the-command-line). A result that verifies through the proxy shows that the whole path works.
+
+## Control who can call
+
+OCP does not define how a client proves who it is. A proxy can refuse callers in any way it supports, and answer 401 or 403.
+
+The Python SDK's HTTP client sends the headers you give them on every request:
+
+```bash
+ocp-call --http https://ocp.example.org/routing-vehicles --header "Authorization: Bearer $TOKEN" capability
+```
+
+```python
+transport = HttpTransport("https://ocp.example.org/routing-vehicles", headers={"Authorization": f"Bearer {token}"})
+```
+
+The Python SDK's `McpTransport` takes `headers` too, with `url`.
+
+<Warning>
+Send a credential over HTTPS only. Over plain HTTP, anyone on the way can read it.
+</Warning>
+
+Before you open a server to others:
+
+- **Limit calls.** A solve uses a processor for its whole time limit. Set a rate limit in the proxy, and a `maxTimeLimitMs` in the server's budget that you can afford.
+- **Treat inputs as private.** Requests hold business data such as addresses and names. The Python SDK does not log them; check that your proxy does not either.
+- **Guard fetching.** If your server fetches documents from addresses that callers choose, as an extension may let them, refuse private addresses.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Connect an AI application" icon="robot" href="/develop/connect-ai-application">
+    Give the MCP address to an assistant
+  </Card>
+  <Card title="Registry" icon="list" href="/develop/registry">
+    How clients find servers and see that they were checked
+  </Card>
+</CardGroup>

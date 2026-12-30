@@ -1,0 +1,19 @@
+---
+title: "In-process (Python)"
+---
+
+The in-process binding calls a server in the same process. The Python `Adapter` interface defines one method for each operation, independent of any transport. It is the call boundary of a trusted single-user process: it provides no authentication, no isolation between remote users and no recovery across processes.
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `get_capability` | `GetCapabilityRequest` | `GetCapabilityResult` or `Failure` |
+| `get_input_schema` | `GetInputSchemaRequest` | `GetInputSchemaResult` or `Failure` |
+| `validate` | `ValidateRequest` | `ValidateResult` or `Failure` |
+| `solve` | `SolveRequest` | `SolveResult` or `Failure` |
+| `evaluate` | `EvaluateRequest` | `EvaluateResult` or `Failure` |
+
+Each method keeps its operation's rules: `get_input_schema` does not change the selection, `validate` does not solve, and `solve` validates the request again, even on a direct call.
+
+## Client
+
+The client builds an explicit `SolveRequest` from the capability, and does not branch on the problem ID or fall back to another server automatically. It copies the caller's input and request, and checks the response's solve ID, [Problem Definition](/learn/problem-definitions) version and applied selection against them. Remote retry, [solve jobs](/specification/draft/server/jobs) and cancellation are not part of this binding, so a server whose `jobSupport` is `required` cannot be used through it.

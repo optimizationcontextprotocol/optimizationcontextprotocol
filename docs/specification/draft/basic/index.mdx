@@ -1,0 +1,265 @@
+---
+title: "Overview"
+---
+
+The base protocol defines what every OCP message has in common: requests, results and failures, the message format, how JSON Schema is used, and solve IDs.
+
+## Messages
+
+Every exchange is a call from a client to a server: a request message, answered by one message, either the result the request asks for or a `Failure`. As in MCP, a request is named for its operation with `Request`, and its answer with `Result`. Messages are JSON objects; the [bindings](/specification/draft/basic/bindings) define how a call is carried. The examples on this page are from a [`routing.vehicles`](/problems/routing-vehicles-0-3) server, as in [How a client uses an OCP server](/learn/client-exchange).
+
+### Messages by operation
+
+Each operation's page defines its messages; the [schema reference](/specification/draft/schema) gives them all in one place.
+
+| Operation | Client sends | Server returns |
+| --- | --- | --- |
+| [get capability](/specification/draft/server/capability) | `GetCapabilityRequest` | [`GetCapabilityResult`](/specification/draft/server/capability#getcapabilityresult) or `Failure` |
+| [get input schema](/specification/draft/server/input-schema) | [`GetInputSchemaRequest`](/specification/draft/server/input-schema#getinputschemarequest) | [`GetInputSchemaResult`](/specification/draft/server/input-schema#getinputschemaresult) or `Failure` |
+| [validate](/specification/draft/server/validate) | [`ValidateRequest`](/specification/draft/basic/selection#the-problem-fields) | [`ValidateResult`](/specification/draft/server/validate#validateresult) or [`Failure`](/specification/draft/basic#failures) |
+| [solve](/specification/draft/server/solve) | [`SolveRequest`](/specification/draft/basic/selection#the-problem-fields) | [`SolveResult`](/specification/draft/server/solve#solveresult) or `Failure` |
+| [start solve job](/specification/draft/server/jobs#start-a-solve-job) | [`SolveRequest`](/specification/draft/basic/selection#the-problem-fields) | [`SolveJob`](/specification/draft/server/jobs#solvejob), or `SolveResult` or `Failure` |
+| [get job](/specification/draft/server/jobs#get-a-job) | [`GetJobRequest`](/specification/draft/server/jobs#getjobrequest-and-canceljobrequest) | `SolveJob` or `Failure` |
+| [cancel job](/specification/draft/server/jobs#cancel-a-job) | [`CancelJobRequest`](/specification/draft/server/jobs#getjobrequest-and-canceljobrequest) | `SolveJob` or `Failure` |
+| [evaluate](/specification/draft/server/evaluate) | [`EvaluateRequest`](/specification/draft/basic/selection#the-problem-fields) | [`EvaluateResult`](/specification/draft/server/evaluate#evaluateresult) or `Failure` |
+
+[`Failure`](#failures), the answer to any request that cannot be met, is defined below. A conformance suite produces one more message, [`Conformance`](/specification/draft/conformance#conformance), a report about an implementation.
+
+### Requests
+
+A [request](/specification/draft/schema#messages) asks a server to do one operation.
+
+```typescript
+{
+  protocolVersion: "2026-12-31";
+  kind: string;                 // the message type, such as "SolveRequest"
+  solveId?: string;             // the solve, chosen by the client: required by validate and solve, optional for evaluate
+  problemDefinition?: { id: string; version: string };
+  // ...the operation's own fields
+  extensions?: { [id: string]: Extension };  // keyed by extension identifier
+}
+```
+
+- A request MUST have `protocolVersion` and `kind`, and its `kind` MUST be the one its operation takes.
+- Validate, solve and evaluate carry the problem directly in the message: `problemDefinition`, `input`, `objectives` and `constraints` (see [The problem fields](/specification/draft/basic/selection#the-problem-fields)). There is no wrapper object.
+- These three carry a `solveId` that the client chooses for the one solve they are about (see [Solve IDs](#solve-ids)).
+- A request carries everything that decides its meaning. A server never fills a gap from the connection, an earlier call or its own configuration (see [Defaults](/specification/draft/basic/selection#defaults)).
+
+**Example.** A client asks which input it needs for the server's suggested selection:
+
+{/* include: GetInputSchemaRequest/suggested-selection */}
+```json GetInputSchemaRequest
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "GetInputSchemaRequest",
+  "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+  "objectives": [
+    {"id": "minimize_total_distance", "weight": 1}
+  ],
+  "constraints": [
+    {"id": "weight_capacity", "hardness": "hard"},
+    {"id": "time_windows", "hardness": "hard"},
+    {"id": "shifts", "hardness": "hard"},
+    {"id": "all_visits_assigned", "hardness": "hard"}
+  ]
+}
+```
+{/* end include */}
+
+### Results
+
+A result answers a request that the server could carry out.
+
+```typescript
+{
+  protocolVersion: "2026-12-31";
+  kind: string;                 // the request's operation with "Result", or "SolveJob"
+  solveId?: string;             // the request's, where it has one
+  problemDefinition?: { id: string; version: string; digest: { sha256: string } };
+  // ...the operation's own fields
+  extensions?: { [id: string]: Extension };  // keyed by extension identifier
+}
+```
+
+- A result MUST carry the same `solveId` as its request, and, where the request names a `problemDefinition`, the exact version the server applied with its digest ([Versioning](/specification/draft/basic/versioning#problem-definition-versions)), and, where a selection applies, the selection the server applied with every default filled in.
+- A server MUST NOT change a request. A client MUST compare the result against the request it sent.
+- A result is an answer about the problem, whatever it says: a solve that finds no solution, a request whose input or selection has issues, or a client's plan that breaks a rule are all results, not failures. A server's own solver proposing a plan that breaks a rule is a fault of the server, a `Failure` with `EXECUTION_ERROR`.
+
+**Example.** The server checked a request and found it valid:
+
+{/* include: ValidateResult/valid-request */}
+```json ValidateResult
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "ValidateResult",
+  "solveId": "deliveries-001",
+  "valid": true,
+  "issues": []
+}
+```
+{/* end include */}
+
+### Failures
+
+A `Failure` is returned instead of a result when the call itself did not succeed.
+
+```typescript
+{
+  protocolVersion: "2026-12-31";
+  kind: "Failure";
+  solveId: string | null;       // the request's, or null when it has none or the server could not read it
+  error: {
+    code: string;               // one of the error codes below
+    message: string;
+    retryable: boolean;
+    issues: { code: string; path: string; message: string; rule?: string }[];
+    supportedProtocolVersions?: string[];  // for a protocol version the server does not support
+  };
+  extensions?: { [id: string]: Extension };  // keyed by extension identifier
+}
+```
+
+- A `Failure` is not an answer about the problem. A solve that finds no solution returns a `SolveResult` with status `unknown` or `infeasible`, and a solve that runs out of its time budget returns a `SolveResult` with termination `time_limit`.
+- A problem with the request's input, selection or solution is never a `Failure`. Every operation reports it as issues in its own result, in the same form: `valid: false` in a `GetInputSchemaResult`, `ValidateResult` or `EvaluateResult`, and termination `invalid_request` in a `SolveResult`. The client fixes its problem and sends it again.
+- A `Failure` means the call could not be answered: it is not valid OCP, the caller is not allowed, the operation, job or version is unknown, a limit is exceeded, or the server failed. The client fixes the call, or retries.
+- `solveId` is always present. It is the request's solve ID, or null when the request carries none (get capability, get input schema, get job, cancel job) or the server could not read one from it: a body over the binding's size limit, which the server does not read, a body that is not JSON, or a message without a valid `solveId`. A client accepts a `Failure` with a null `solveId` as the answer to its call, since the binding pairs each answer with its call, and rejects one whose `solveId` is a different string.
+
+#### Error codes
+
+`error.code` names what went wrong. A server MUST use the code below that fits the situation. When several fit, a server SHOULD report the first in the table, which follows the order in which a request is checked, except that an unsupported `protocolVersion` comes before the Core schema. The codes follow the canonical status codes of [gRPC](https://grpc.io/docs/guides/status-codes/) and Google APIs ([AIP-193](https://google.aip.dev/193)).
+
+| Code | Meaning | Usually `retryable` | gRPC |
+| --- | --- | --- | --- |
+| `INVALID_REQUEST` | Not a valid OCP call: not JSON, breaks the [message format](#message-format), fails the Core schema, or the wrong kind for the operation. | false | `INVALID_ARGUMENT` |
+| `UNAUTHENTICATED` | The binding could not identify the caller. | false | `UNAUTHENTICATED` |
+| `FORBIDDEN` | The caller is identified but not allowed to make this call. | false | `PERMISSION_DENIED` |
+| `NOT_FOUND` | The operation, or the [solve job](/specification/draft/server/jobs), does not exist for this caller: not offered, not kept, or kept for another caller. | false | `NOT_FOUND` |
+| `VERSION_MISMATCH` | The server does not support the message's `protocolVersion` (checked before the Core schema) or the request's Problem Definition version ([Versioning](/specification/draft/basic/versioning)); for the protocol version, `supportedProtocolVersions` lists every version it supports. | false | `FAILED_PRECONDITION` |
+| `UNSUPPORTED_EXTENSION` | The message requires an [extension](/specification/draft/basic/extensions) the server does not support at that version. | false | `FAILED_PRECONDITION` |
+| `SOLVE_ID_CONFLICT` | The [solve ID](#solve-ids) was already used for a different request of the same operation. | false | `ALREADY_EXISTS` |
+| `LIMIT_EXCEEDED` | Outside a limit the server states: [`sizeLimits`](/specification/draft/server/capability#size-limits), the [`jobs`](/specification/draft/server/capability#job-support) policy, or a call rate. The issue names the limit. | true for limits over time, false for limits on the call itself | `RESOURCE_EXHAUSTED` |
+| `DEADLINE_EXCEEDED` | The call's own deadline, set by the client or the binding, passed before the answer; running out of the search's [time budget](/specification/draft/server/solve#time-budget) is not this error. | true | `DEADLINE_EXCEEDED` |
+| `EXECUTION_ERROR` | The server or its solver failed while solving or evaluating. | depends on the fault | `INTERNAL` |
+
+An [extension](/specification/draft/basic/extensions) MAY define further codes, for calls that use it, for situations none of these fits, such as `DOCUMENT_UNAVAILABLE` in an extension that sends documents by reference. The [HTTP binding](/specification/draft/basic/bindings/http) gives the HTTP status for each code.
+
+<AccordionGroup>
+<Accordion title="An issue, not a Failure: one constraint selected twice">
+The request selects `weight_capacity` twice without instance IDs, so both instances have the ID `weight_capacity`. The server answers with a `SolveResult` whose termination is `invalid_request`, and these issues:
+
+{/* include: SolveResult/duplicate-instance-id#/issues */}
+```json SolveResult#/issues
+[
+  {
+    "code": "DUPLICATE_ID",
+    "path": "/constraints/1",
+    "message": "Instance ID weight_capacity is already used by /constraints/0"
+  }
+]
+```
+{/* end include */}
+</Accordion>
+<Accordion title="An issue, not a Failure: a time limit above the server's maximum">
+The request asks for 60,000 ms; the server's capability accepts at most 5,000 ms. The server answers with a `SolveResult` whose termination is `invalid_request`, rather than solving with a shorter limit:
+
+{/* include: SolveResult/time-limit-over-budget#/issues */}
+```json SolveResult#/issues
+[
+  {
+    "code": "UNSUPPORTED_SELECTION",
+    "path": "/budget/timeLimitMs",
+    "message": "60000 ms is above this server's maximum of 5000 ms"
+  }
+]
+```
+{/* end include */}
+</Accordion>
+<Accordion title="LIMIT_EXCEEDED: a request larger than the server accepts">
+The request body is 20 MiB; the server's capability declares `sizeLimits.http.maxRequestBytes` of 16 MiB. The server does not read the body, so the `solveId` is null, and the issue names the limit.
+
+{/* include: Failure/request-over-size-limit */}
+```json Failure
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "Failure",
+  "solveId": null,
+  "error": {
+    "code": "LIMIT_EXCEEDED",
+    "message": "The request is larger than this server accepts over HTTP",
+    "retryable": false,
+    "issues": [
+      {
+        "code": "LIMIT_EXCEEDED",
+        "path": "",
+        "message": "The request body is 20971520 bytes; this server accepts at most 16777216 bytes over HTTP (sizeLimits.http.maxRequestBytes)"
+      }
+    ]
+  }
+}
+```
+{/* end include */}
+</Accordion>
+</AccordionGroup>
+
+#### Issues
+
+`issues` give detail. Each issue has a `code`, a `path`, a JSON Pointer into the request to the field at fault, a `message` and, when a rule of the Problem Definition is broken, its ID in `rule`. Core defines these issue codes that any problem can use:
+
+- `INVALID_DATA`: the input or a solution does not have its schema's shape.
+- `UNSUPPORTED_SELECTION`: the selection, the solve parameters or the time budget are not what the server's [capability](/specification/draft/server/capability) accepts, such as an objective it does not offer, a parameter value outside its schema or a time limit outside its `budget` (at `/budget/timeLimitMs`).
+- `UNKNOWN_REFERENCE`: a value names something the input lacks, such as a visit that is not in the distance matrix.
+- `MISSING_REQUIRED_DATA`: the selection needs data the input lacks.
+- `DUPLICATE_ID`: two items that need distinct IDs share one, in the input or in the selection (one objective selected twice, or two constraint instances with one ID).
+- `RULE_BROKEN`: a solution breaks the [rule](/specification/draft/problem-definitions#rules) named in `rule`.
+
+A Problem Definition MAY define more, such as a routing problem's code for a distance matrix that is not square.
+
+#### Handling failures
+
+A client MUST accept a `Failure` with an error code it does not know and treat it as a failure. `retryable` says whether sending the same call again could succeed. A client MUST NOT treat `retryable` as an instruction to rerun unconditionally or to switch to another server. Sending a [solve job](/specification/draft/server/jobs#repeated-job-requests) request again is safe; sending a direct solve again starts another solve.
+
+A `Failure`'s message MUST NOT expose internal secrets or tracebacks.
+
+## Message format
+
+Messages are JSON. Every message MUST have `protocolVersion` and `kind`. `kind` is the message's type name, such as `SolveRequest`.
+
+Core field names are camelCase and error codes are UPPER_SNAKE_CASE. Fields inside `input`, `solution` and `parameters` are named by the Problem Definition, and fields inside `solveParameters` by the server.
+
+Every OCP message is an I-JSON message ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493)). A receiver MUST reject, with `INVALID_REQUEST`, a message that:
+
+- is not UTF-8, or has a string or member name with a surrogate code point, which only an escape such as `\ud800` can write, or a noncharacter (RFC 7493, section 2.1);
+- has an object with a repeated member name, anywhere in the message, `extensions` and the problem's `input` included;
+- has a number whose nearest IEEE 754 double is infinite, such as `1e400`;
+- has an integer, a number written without a fraction or an exponent, whose absolute value exceeds `2^53-1`, such as `9007199254740993`, since larger integers lose precision in some languages;
+- has NaN, Infinity or any other non-JSON value, or a field Core does not define.
+
+These rules hold on every binding. A receiver applies them to the message's text, so a server whose transport library parses each message before handing it over, losing a large integer or a repeated member name on the way, reads the text through a parser that keeps them instead.
+
+Every other number is read as the IEEE 754 double nearest its decimal value, as standard JSON parsers read it, and is not refused: `0.1`, `1e300` and `9007199254740993.0` are accepted, `3.141592653589793238462643383279` is read as `3.141592653589793`, and `1e-400` as `0`. A sender MUST NOT send an integer whose absolute value exceeds `2^53-1`, and SHOULD NOT write a number with more significant digits than a double holds, 17, as RFC 7493, section 2.2, advises. So every receiver reads one value from a message, and a digest of any part of it, such as a [fingerprint](/specification/draft/server/solve#provenance), is the same wherever it is computed. The agreement tolerance and rounding of decimals are set by the Problem Definition.
+
+A message that passes Core validation has not yet passed the Problem Definition's checks, and has not been solved.
+
+## JSON Schema usage
+
+The Core schema is written in [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core). [Problem Definitions](/specification/draft/problem-definitions) publish their input and solution schemas in the same dialect. `format` is asserted, not only an annotation: a `date-time` is an RFC 3339 date-time, leap seconds included, and a value that is not one breaks the schema. An [Evaluator](/learn/problem-definitions#the-reference-evaluator) reads every value its schemas accept.
+
+A message names the Problem Definition with `problemDefinition {id, version}`, never a schema, and a Problem Definition version has exactly one input schema and one solution schema. A server serves those schemas in its capability, with the definition's digest and lock, so a client needs nothing installed to read them beyond the Core schema of the protocol version, which a definition's schemas reference by its `$id` (see [Served definition](/specification/draft/server/capability#served-definition)). A receiver MUST NOT download schemas by following URLs in a message.
+
+Each schema's `$id` is an identifier, not a location to fetch. Core never makes a server fetch a URI. Problem Definitions published with this specification name their schemas `https://optimizationcontextprotocol.io/problems/{id}/{version}/{input|solution}.json`, and the Core schema is `https://optimizationcontextprotocol.io/schemas/draft/core.json`. A capability's own `selectionSchema` and `solveParametersSchema`, and a `GetInputSchemaResult`'s `inputSchema`, are self-contained.
+
+## Document references
+
+Core sends every document inline, within each server's [size limits](/specification/draft/server/capability#size-limits). An extension can let a problem larger than a binding carries travel by reference: for example, a request's input, or a plan to evaluate, is sent as a reference pinned by size and SHA-256, and a solve can ask for its solution back the same way.
+
+## Solve IDs
+
+The client chooses a `solveId` for each solve: one problem, with its input, selection, solve parameters and budget, solved once. The solve ID names that request wherever it goes. Validation, the solve, a [solve job](/specification/draft/server/jobs) and an evaluation of it all carry the same solve ID, and so does the result's provenance. A solve ID is not authentication or a hash of the input.
+
+- A client MUST NOT solve two different requests under one solve ID. A re-run of the same problem is a new solve with a new solve ID; a random UUID ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)) is a good choice.
+- Two requests of the same operation are the same when their JSON values are equal; the order of object members does not matter. Requests of different operations under one solve ID, such as a solve and an evaluation of its solution, are about the same solve, never in conflict.
+- A server that finds a solve ID reused for a different request of the same operation MUST reject the call with `SOLVE_ID_CONFLICT`. A server that keeps solve jobs finds this for every solve it keeps (see [Repeated job requests](/specification/draft/server/jobs#repeated-job-requests)); other servers are not required to remember solve IDs.
+
+The solve ID in a result's provenance MUST match the request's, as the response's does ([Results](#results)). A binding already pairs each response with its call; the solve ID keeps a result tied to its request once it is stored, passed on, or collected later from a job.
+
+Messages have no digest of their own: two requests are compared as JSON values.

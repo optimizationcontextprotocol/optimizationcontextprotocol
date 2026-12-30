@@ -1,0 +1,76 @@
+{
+  "kind": "ConstraintPackage",
+  "id": "days_of_stock",
+  "version": "0.1.0",
+  "base": {
+    "id": "inventory.replenishment",
+    "version": "^0.3.0"
+  },
+  "unit": "d",
+  "description": "At the end of each day, each product's stock covers at least `minimum_days` days of its following forecast demand. Cover is counted day by day from the next day: a day whose demand the remaining stock meets counts 1 (a day with no demand always does), and the first day it cannot meet counts the fraction it can. Stock that covers every remaining day of the horizon satisfies the constraint, so the last day always does. The violation is the sum over products and days of the minimum minus the cover, where positive.",
+  "parametersSchema": {
+    "type": "object",
+    "properties": {
+      "minimum_days": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 366
+      }
+    },
+    "required": [
+      "minimum_days"
+    ],
+    "additionalProperties": false
+  },
+  "parameterFields": [
+    {
+      "name": "minimum_days",
+      "unit": "d",
+      "whenAbsent": null,
+      "description": "The days of following demand the closing stock must cover."
+    }
+  ],
+  "location": "A product on a day whose closing stock covers fewer days than the minimum. The path is the product; the detail gives the day.",
+  "locationDetailSchema": {
+    "type": "object",
+    "properties": {
+      "day": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 365
+      }
+    },
+    "required": [
+      "day"
+    ],
+    "additionalProperties": false
+  },
+  "penalty": null,
+  "satisfiedWithin": 1e-09,
+  "input": {
+    "fields": [],
+    "vendorData": [],
+    "requires": [],
+    "requiresWhenSoft": []
+  },
+  "inputFields": [],
+  "issueCodes": [],
+  "metrics": [],
+  "module": {
+    "path": "measure.py",
+    "digest": {
+      "sha256": "a321aaaea8d8e6431cece864a6efde649530170fd753065479cd43fbe780fe07"
+    },
+    "runtime": "python3-stdlib"
+  },
+  "cases": [
+    {
+      "path": "cases/days-of-stock-short.json",
+      "digest": {
+        "sha256": "10755593c816de322d167cce40b7bf5a13148fdb3fe94844751f713aca223cd0"
+      },
+      "layer": "problem_definition_evaluation"
+    }
+  ],
+  "extensions": {}
+}

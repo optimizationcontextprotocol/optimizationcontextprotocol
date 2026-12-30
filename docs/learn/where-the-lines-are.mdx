@@ -1,0 +1,75 @@
+---
+title: "Where the lines are"
+description: "What OCP specifies, what it supports with tools, and what it leaves to each implementation."
+---
+
+OCP sits among several things people already build: solvers, models, servers, applications, registries and deployment platforms. This page says which of them OCP specifies, which it supports, and which it leaves alone. The specification's [What OCP is not](/specification/draft/architecture#what-ocp-is-not) gives the short normative version.
+
+## One test
+
+> Would a server built by someone else need to do this for a client to work with it?
+
+If yes, it belongs to OCP. If no, it is how one implementation chooses to work, and OCP leaves it alone.
+
+The test follows from OCP's [design principles](/specification/draft/architecture#design-principles). A client sees a server only as a black box: what it declares, what it accepts, what it returns. What the client cannot see, OCP does not specify.
+
+## Five layers
+
+**The protocol (Core)** is the messages between a client and an optimization server: capability, input schema, validate, solve, jobs, evaluate, results. The OCP specification writes it, and every OCP server follows it.
+
+**[Problem Definitions](/learn/problem-definitions)** are shared statements of one kind of problem: input and solution schemas, objectives, constraints, metrics, rules, a [reference Evaluator](/learn/problem-definitions#the-reference-evaluator) that computes every number, and cases. Definition authors write them and publish them; each server serves one or more.
+
+**Extensions** are optional features specified once, so that every server that offers one offers it the same way. The OCP project can write some, and anyone may write others under their own prefix; servers opt in. See [Extensions](/extensions/overview).
+
+**Ecosystem tools** are SDKs, the conformance runner, the registry and tools for writing definitions. The OCP project and anyone else build them, open and vendor-neutral. No server has to use them.
+
+**Implementations** are how a server is built, run, scaled, priced and shown to users. Each vendor decides; OCP does not specify them.
+
+The container world has the same layers: the OCI specifications (protocol), images and base images (shared content), CSI and CNI (optional interfaces), Docker CLI and BuildKit (tools), and Docker Desktop or a managed Kubernetes service (products).
+
+## Where common questions land
+
+**Jobs.** A client starts a solve, follows it as a job, and reads its result. That is Core. Behind the endpoint, one job runner may serve many servers, or each server may run its own; one gateway may front many solvers. A client cannot tell, so OCP does not specify it. A gateway that fronts many solvers is, to a client, one or more OCP servers.
+
+**Solvers and models.** OCP stops at the problem a client wants solved, in that problem's own terms. It does not describe solver formulations: those have their own standards, such as MPS and LP files, MiniZinc and FlatZinc, or MathOptInterface. Turning a domain problem into a formulation, and choosing a solver for it, is the inside of a server. Stopping at the problem is what lets a client swap one server for another.
+
+**Showing results.** Rendering a plan for a person is the client's job, so it is not Core. Knowing that a routing solution reads best on a map, or a roster on a timeline, is shared knowledge that belongs with the Problem Definition. That is extension territory: optional, specified once, the same for every server that offers it. MCP made the same call when it added interactive interfaces as an extension.
+
+**Extensions in general.** An extension is not "outside what OCP cares about". It is outside what every server must do, and specified so that it works the same wherever it is offered.
+
+**What a server adds.** A server may offer its own objectives, constraints and metrics, under a name prefixed with its own domain and with a declared meaning. Clients see them in the capability, and conformance reports list them as declared by the server and not checked against the definition.
+
+**Evaluators.** A definition's reference Evaluator is part of the definition: it is what makes every number checkable by anyone. Reusable building blocks for Evaluators, such as a time-window lateness or a capacity excess, are ecosystem tools that make definitions easier to write, not part of the protocol.
+
+## What OCP is not
+
+Each item below names something OCP is not, why, and what does that work instead.
+
+- **A transport or RPC protocol.** It is carried by others. Instead: MCP, HTTP.
+- **A protocol for agents to work with each other.** An OCP server is a tool an agent calls, not a peer. Instead: agent-to-agent protocols such as A2A.
+- **A modeling language.** A [Problem Definition](/learn/problem-definitions) is a fixed model of one class of problems, written once; a client sends data and picks from what the definition offers, never a model. Instead: modeling languages and formats such as AMPL, Pyomo or MPS.
+- **A solver API.** Servers wrap solvers; OCP does not replace their interfaces. Instead: the solvers' own APIs, such as OR-Tools or PyVRP.
+- **A workflow engine.** A [solve job](/specification/draft/server/jobs) covers one solve; it does not chain solves, approvals or business processes. Instead: the application.
+- **A data platform.** A problem travels in its request, inline or, with an extension that allows it, by reference to a document the client keeps; a server keeps nothing beyond a solve job's lifetime and a solution's stated retention. Instead: the application and its data stores.
+- **A quality guarantee.** [Conformance](/specification/draft/conformance) shows that a server follows the protocol, not that its solutions are good. Instead: benchmarks and evaluation.
+
+## Protocol and product
+
+Protocols and products grow in different orders. Docker was a product first; the OCI specifications were drawn out of it when others needed to work with the same images. Kubernetes is open-source software whose API became a standard, held in place by a conformance program. MCP began as a protocol, with products built around it. OCP follows MCP's order, with a conformance program like Kubernetes' from the start. Products built on OCP use it; they are not OCP.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Architecture overview" icon="sitemap" href="/learn/architecture">
+    The parts of an exchange and the operations a server offers
+  </Card>
+  <Card title="Extensions" icon="puzzle-piece" href="/extensions/overview">
+    Optional features, specified once
+  </Card>
+  <Card title="SDKs and tools" icon="toolbox" href="/develop/sdks">
+    The SDK, reference servers and conformance runner
+  </Card>
+  <Card title="Specification: architecture" icon="book" href="/specification/draft/architecture">
+    The normative scope and design principles
+  </Card>
+</CardGroup>

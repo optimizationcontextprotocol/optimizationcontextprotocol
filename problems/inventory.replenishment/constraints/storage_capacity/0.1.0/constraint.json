@@ -1,0 +1,125 @@
+{
+  "kind": "ConstraintPackage",
+  "id": "storage_capacity",
+  "version": "0.1.0",
+  "base": {
+    "id": "inventory.replenishment",
+    "version": "^0.3.0"
+  },
+  "unit": "m3",
+  "description": "On each day, the stock on hand after that day's receipts, before its demand, takes at most the storage capacity: the sum over products of units times unit volume. The violation is the sum over days of the volume above the capacity.",
+  "parametersSchema": {
+    "type": "object",
+    "maxProperties": 0
+  },
+  "parameterFields": [],
+  "location": "A day on which stock takes more volume than the capacity. The path is the storage capacity; the detail gives the day.",
+  "locationDetailSchema": {
+    "type": "object",
+    "properties": {
+      "day": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 365
+      }
+    },
+    "required": [
+      "day"
+    ],
+    "additionalProperties": false
+  },
+  "penalty": null,
+  "satisfiedWithin": 1e-09,
+  "input": {
+    "fields": [
+      {
+        "path": "/storage_capacity",
+        "schema": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000.0
+        }
+      },
+      {
+        "path": "/products/-/unit_volume",
+        "schema": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000.0
+        }
+      }
+    ],
+    "vendorData": [],
+    "requires": [],
+    "requiresWhenSoft": []
+  },
+  "inputFields": [
+    {
+      "path": "/storage_capacity",
+      "description": "The volume the store holds. It limits the total volume of stock on hand after each day's receipts.",
+      "unit": "m3",
+      "presence": "optional",
+      "requiredBy": [
+        "storage_capacity"
+      ],
+      "requiredWhenSoft": [],
+      "whenAbsent": "Storage space is not limited.",
+      "whenEmpty": null
+    },
+    {
+      "path": "/products/-/unit_volume",
+      "description": "The space one unit takes in the store.",
+      "unit": "m3",
+      "presence": "optional",
+      "requiredBy": [
+        "storage_capacity"
+      ],
+      "requiredWhenSoft": [],
+      "whenAbsent": "The product's volume is unknown: storage capacity cannot be selected, and peak storage volume is not evaluated.",
+      "whenEmpty": null
+    }
+  ],
+  "issueCodes": [],
+  "metrics": [
+    {
+      "id": "peak_storage_volume",
+      "unit": "m3",
+      "tolerance": {
+        "relative": 1e-09,
+        "absolute": 1e-09
+      },
+      "description": "The largest total volume of stock on hand after a day's receipts, before that day's demand. Not evaluated, with a reason, when a product has no unit volume."
+    }
+  ],
+  "module": {
+    "path": "measure.py",
+    "digest": {
+      "sha256": "507f888394bf56f556e7d7bde392f9361f40bd321cd9dfc7fea29896aa1d40a0"
+    },
+    "runtime": "python3-stdlib"
+  },
+  "cases": [
+    {
+      "path": "cases/storage-capacity-exceeded.json",
+      "digest": {
+        "sha256": "6facead0bd8da6a88f20f8b812d33037bc1cafcb0c41d879caa1361117f9c3a0"
+      },
+      "layer": "problem_definition_evaluation"
+    },
+    {
+      "path": "cases/storage-capacity-missing.json",
+      "digest": {
+        "sha256": "822d1253d115b8fdec391a746719f518b585f3c68b9ec4c58c20715415fde86d"
+      },
+      "layer": "problem_definition_input"
+    },
+    {
+      "path": "cases/unit-volume-absent.json",
+      "digest": {
+        "sha256": "3caf6941463e4480168a068e77ce2128a4e90d0c32f4907cf230e30cdc4b543f"
+      },
+      "layer": "problem_definition_evaluation"
+    }
+  ],
+  "extensions": {}
+}

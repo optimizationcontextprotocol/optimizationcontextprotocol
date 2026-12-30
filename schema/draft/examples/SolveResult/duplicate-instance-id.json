@@ -1,0 +1,41 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveResult",
+  "solveId": "deliveries-004",
+  "problemDefinition": {
+    "id": "routing.vehicles",
+    "version": "0.3.0",
+    "digest": {
+      "sha256": "8234e064bea4a16b2d4ad56721fe3ad0c29ed40dfd58d6b872bb99253c83e31c"
+    }
+  },
+  "appliedSelection": null,
+  "issues": [
+    {
+      "code": "DUPLICATE_ID",
+      "path": "/constraints/1",
+      "message": "Instance ID weight_capacity is already used by /constraints/0"
+    }
+  ],
+  "status": "unknown",
+  "termination": "invalid_request",
+  "solution": null,
+  "combinedObjective": null,
+  "objectiveBound": null,
+  "proof": null,
+  "metrics": [],
+  "constraints": [],
+  "provenance": {
+    "implementation": {"name": "routing.reference", "version": "0.1.0"},
+    "solver": {"name": "ortools", "version": "9.15.6755"},
+    "solveId": "deliveries-004",
+    "solveParameters": {},
+    "limitations": ["Found solutions are feasible, not certified optimal"],
+    "fingerprints": {
+      "input": {
+        "sha256": "30d1a4560cd993d1bbc97ce3e3c06d0cc3b9a49ea23a12e5ab73dcbb007cfdd3"
+      },
+      "selection": null
+    }
+  }
+}

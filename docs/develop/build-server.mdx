@@ -1,0 +1,311 @@
+---
+title: "Build an OCP server"
+sidebarTitle: "Build a server"
+description: "Serve the routing.vehicles Problem Definition with the Python SDK and a solver of your own, then check it with the conformance runner."
+---
+
+In this tutorial you build an OCP server for [`routing.vehicles`](/problems/routing-vehicles-0-3) 0.3.0, the vehicle routing [Problem Definition](/learn/problem-definitions), and run it over HTTP and over MCP. Its solver is deliberately simple: it puts each delivery on the first van that has room. The point is what the SDK does around it.
+
+### What you write and what the SDK does
+
+You write two things:
+
+- an **offer**: what your server offers, which becomes its [capability](/specification/draft/server/capability);
+- a **solver**: a function that turns one valid request into a proposed plan.
+
+The [Python SDK](https://github.com/optimizationcontextprotocol/python-sdk) does everything the specification requires around them. It serves the definition's schemas and digest, checks every request, runs the definition's [reference Evaluator](/learn/problem-definitions#the-reference-evaluator) on your plan, decides the status from what the Evaluator measures, fills in the applied selection and provenance, runs solve jobs, and carries it all over HTTP and MCP.
+
+Your solver never says whether a plan is feasible. It proposes; the Evaluator measures; the SDK reports.
+
+### Prerequisites
+
+- Python 3.12 or later and [uv](https://docs.astral.sh/uv/)
+- Git
+- Some familiarity with vehicle routing helps, but the solver here needs none
+
+## Set up your environment
+
+The SDK is on [PyPI](https://pypi.org/project/ocp-sdk/). Clone the specification (which holds the Problem Definition packages) and the conformance runner side by side, then create your project next to them and add the SDK:
+
+```bash
+git clone https://github.com/optimizationcontextprotocol/optimizationcontextprotocol
+git clone https://github.com/optimizationcontextprotocol/conformance
+
+mkdir routing-server && cd routing-server
+uv init --bare
+uv add "ocp-sdk[mcp]"
+```
+
+The `mcp` extra adds the MCP binding. HTTP needs only the standard library.
+
+## Copy the Problem Definition into your server
+
+A server serves a copy of its Problem Definition package, never edited by hand. The SDK's `ocp-definition sync` copies it from a specification checkout and records the commit:
+
+```bash
+uv run ocp-definition sync ../optimizationcontextprotocol routing.vehicles@0.3.0 routing_server/routing.vehicles
+```
+
+You now have `routing_server/routing.vehicles/0.3.0/` with `definition.json`, the Evaluator and the cases. Run the same command with `--check` in your tests: it exits 1 when your copy no longer matches the specification.
+
+## Build the server
+
+Create `routing_server/server.py`. The full file is below, in three parts.
+
+### The offer
+
+The offer says what the server accepts. This one optimizes total distance only, accepts five of the definition's constraints as hard, and suggests a selection a client can use as is:
+
+```python routing_server/server.py
+"""An OCP server for routing.vehicles 0.3.0: first-fit routes, built with the OCP Python SDK."""
+
+import argparse
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from ocp_sdk import ConstraintOffer, Offer, Proposal, Server, SolveTask
+
+PACKAGE = Path(__file__).parent / "routing.vehicles" / "0.3.0"
+NO_SHIFT_START = datetime(2030, 1, 1, tzinfo=UTC)  # when a vehicle has no shift
+
+OFFER = Offer(
+    server_info={"name": "first-fit-routing", "version": "0.1.0"},
+    solver_info={"name": "first-fit", "version": "0.1.0"},
+    objectives=["minimize_total_distance"],
+    constraints=[
+        ConstraintOffer("weight_capacity"),
+        ConstraintOffer("volume_capacity"),
+        ConstraintOffer("time_windows"),
+        ConstraintOffer("shifts"),
+        ConstraintOffer("all_visits_assigned"),
+    ],
+    suggested_selection={
+        "objectives": [{"id": "minimize_total_distance", "weight": 1}],
+        "constraints": [
+            {"id": "weight_capacity", "hardness": "hard"},
+            {"id": "time_windows", "hardness": "hard"},
+            {"id": "shifts", "hardness": "hard"},
+            {"id": "all_visits_assigned", "hardness": "hard"},
+        ],
+    },
+    budget={"minTimeLimitMs": 1, "maxTimeLimitMs": 60000},
+    limitations=["First fit in input order: no search, plans are never claimed optimal"],
+)
+```
+
+`ConstraintOffer("time_windows")` accepts the constraint as hard only; `ConstraintOffer("time_windows", ("hard", "soft"))` would accept both. A client that asks for anything outside the offer gets `UNSUPPORTED_SELECTION` before your solver is called. `limitations` tells clients, in plain words, what your server does not do.
+
+### The solver
+
+The solver receives a `SolveTask`: the input, the objectives and constraints with every default filled in, solve parameters and the time budget. It returns a `Proposal`: a solution in the definition's form and why the search ended.
+
+```python routing_server/server.py
+def solve(task: SolveTask) -> Proposal:
+    problem = task.input
+    selected = {constraint["id"] for constraint in task.constraints}
+    dimensions = [d for d in ("weight", "volume") if f"{d}_capacity" in selected]
+    vehicles = {vehicle["id"]: vehicle for vehicle in problem["vehicles"]}
+    loads = {vehicle_id: dict.fromkeys(dimensions, 0) for vehicle_id in vehicles}
+    sequences = {vehicle_id: [] for vehicle_id in vehicles}
+
+    # Put each visit on the first vehicle allowed to serve it that still has room.
+    for visit in problem["visits"]:
+        if task.should_stop():
+            return Proposal(solution=None, termination="time_limit")
+        demand = visit.get("demand", {})
+        for vehicle_id, vehicle in vehicles.items():
+            if visit.get("preassignedVehicle", vehicle_id) != vehicle_id:
+                continue
+            if not set(visit.get("requiredSkills", [])) <= set(vehicle.get("skills", [])):
+                continue
+            load, capacity = loads[vehicle_id], vehicle["capacity"]
+            fits = all(load[d] + demand.get(d, 0) <= capacity.get(d, float("inf")) for d in dimensions)
+            if fits or "preassignedVehicle" in visit:
+                sequences[vehicle_id].append(visit)
+                for d in dimensions:
+                    load[d] += demand.get(d, 0)
+                break
+
+    # Serve each route's visits in order, each as early as its time window allows.
+    nodes = {node: i for i, node in enumerate(problem["matrix"]["nodes"])}
+    durations = problem["matrix"]["durations"]
+    routes = []
+    for vehicle_id, visits in sequences.items():
+        if not visits:
+            continue
+        shift = vehicles[vehicle_id].get("shift")
+        departure = datetime.fromisoformat(shift["start"]) if shift else NO_SHIFT_START
+        clock, here, stops = departure, problem["depot"], []
+        for visit in visits:
+            start = clock + timedelta(seconds=durations[nodes[here]][nodes[visit["id"]]])
+            if "timeWindow" in visit:
+                start = max(start, datetime.fromisoformat(visit["timeWindow"]["start"]))
+            stops.append({"visit": visit["id"], "start": start.isoformat()})
+            clock = start + timedelta(seconds=visit.get("serviceTime", 0))
+            here = visit["id"]
+        routes.append({"vehicle": vehicle_id, "departure": departure.isoformat(), "stops": stops})
+    return Proposal(solution={"routes": routes}, termination="completed")
+```
+
+Three things to notice:
+
+- **It keeps the definition's rules.** A visit with required skills goes only to a van that has them, and a preassigned visit only to its van. A plan that breaks a rule is not a plan: the SDK never returns it, and the call fails with `EXECUTION_ERROR`.
+- **It does not keep every constraint.** First fit can miss a time window or a shift end. That is allowed: the Evaluator measures the plan, and if a hard constraint is broken the SDK reports status `unknown` with the violation and where it is, never `feasible`.
+- **It stops when told.** `task.should_stop()` turns true when the time limit is reached or a job is cancelled. A real solver passes `task.time_left_s()` to its own time limit. `termination` is `completed`, `time_limit`, `search_limit`, `cancelled` or `search_exhausted`.
+
+If your solver raises an exception, the client receives `EXECUTION_ERROR` with a short message and never the traceback; the SDK logs the traceback on the server process's standard error, so look there first.
+
+To claim a plan is optimal, a solver that proves it returns `Proposal(..., claim="optimal", objective=..., bound=...)`; the SDK reports `optimal` only if the evaluation agrees. This solver claims nothing, so its plans are at best `feasible`.
+
+### Serving it
+
+The last part builds the `Server` and serves it over MCP on standard input and output, or over HTTP on a local port:
+
+```python routing_server/server.py
+def main() -> None:
+    parser = argparse.ArgumentParser(description="A first-fit OCP server for routing.vehicles 0.3.0")
+    parser.add_argument("--http", type=int, metavar="PORT", help="serve HTTP on 127.0.0.1:PORT")
+    args = parser.parse_args()
+    server = Server(PACKAGE, OFFER, solve)
+    if args.http:
+        from ocp_sdk.http_binding import serve_http
+
+        serve_http(server, args.http)
+    else:
+        from ocp_sdk.mcp_binding import serve_mcp
+
+        serve_mcp(server)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+The server lists no [extensions](/specification/draft/basic/extensions). A server that has one passes it to `Server(..., extensions=[...])`.
+
+## Try it in process
+
+Before running anything over a network, call the server in the same process. Save the delivery problem from [How a client uses an OCP server](/learn/client-exchange) as `deliveries.json`: the `input` of its solve request. Then create `routing_server/try_it.py`:
+
+```python routing_server/try_it.py
+import json
+from pathlib import Path
+
+from ocp_sdk import Client, InProcessTransport, Server
+from server import OFFER, PACKAGE, solve
+
+client = Client(InProcessTransport(Server(PACKAGE, OFFER, solve)))
+capability = client.get_capability()
+request = Client.solve_request(capability, input=json.loads(Path("deliveries.json").read_text()))
+result = client.solve(request)
+print(result["status"], result["combinedObjective"])
+print(json.dumps(result["solution"], indent=2))
+```
+
+```bash
+uv run python routing_server/try_it.py
+```
+
+```text
+feasible 16500.0
+{
+  "routes": [
+    {
+      "vehicle": "v1",
+      "departure": "2030-01-15T08:00:00+00:00",
+      "stops": [
+        {
+          "visit": "a",
+          "start": "2030-01-15T09:00:00+00:00"
+        },
+        ...
+```
+
+Van `v1` serves `a` and `b`, van `v2` the refrigerated delivery `c` and then `d`: 16500 meters in all, with every time window and shift kept, so the status is `feasible`.
+
+## Run it
+
+<Tabs>
+  <Tab title="HTTP">
+    ```bash
+    uv run python routing_server/server.py --http 8000
+    ```
+
+    The server listens on `127.0.0.1:8000` only. Try it with curl:
+
+    ```bash
+    curl http://127.0.0.1:8000/v1/capability
+    ```
+
+    Authentication, TLS and quotas for a server reachable beyond your machine belong to how you deploy it, not to OCP.
+  </Tab>
+  <Tab title="MCP">
+    ```bash
+    uv run python routing_server/server.py
+    ```
+
+    The server speaks MCP over standard input and output, with one tool per OCP operation, such as `ocp_solve`. An MCP host starts it with this command; from Python, the SDK's `McpTransport` does the same (see [Call a server](/develop/call-a-server)).
+  </Tab>
+</Tabs>
+
+### What the HTTP binding does for you
+
+The SDK's HTTP server keeps to the [HTTP binding](/specification/draft/basic/bindings/http) so that you don't have to:
+
+- **Size limits.** It declares 16 MiB requests and 16 MiB responses in the capability's `sizeLimits.http`, unless you set others in the offer's `http_limits`. A request body over the limit is read and discarded, up to 16 MiB more, so that the client receives `413` with `LIMIT_EXCEEDED` instead of a closed connection.
+- **Loopback only.** It listens on 127.0.0.1, checks that the Host header names it, and refuses a request that carries an Origin header with `FORBIDDEN`, so a web page in a browser on the same machine cannot call it.
+- **Logging.** It logs the method and path of each request, never request bodies, exceptions or credentials.
+
+Over MCP, the binding is tested with the official Python MCP client 2.3.0, running the server as a separate process, at MCP protocol version 2026-07-28. Other hosts and protocol versions have not been tested.
+
+## Check conformance
+
+The [conformance runner](/develop/conformance) checks a running server as a black box. With the server running over HTTP, from the runner's folder:
+
+```bash
+cd ../conformance
+uv run ocp-conformance --http http://127.0.0.1:8000 \
+  --definition ../routing-server/routing_server/routing.vehicles/0.3.0
+```
+
+Its totals read as follows. A newer runner may count more checks:
+
+```text
+OCP 2026-12-31 conformance of first-fit-routing 0.1.0 over HTTP: http://127.0.0.1:8000
+Protocol: 32 pass, 8 not applicable
+Problem definition: input: 12 pass, 3 not applicable
+Problem definition: evaluation: 90 pass, 17 not applicable
+Capability: 18 pass, 14 not applicable
+Result: every check passed or does not apply.
+```
+
+The checks that do not apply are the ones your offer rules out: solve jobs, which this server does not run; the definition's cases that select a constraint as soft, another objective or objectives in ranked order; the checks of extensions, since this server lists none; and a vendor data check, since neither the server nor the definition declares a key. Offer more, and more of the definition is tested. The same check over MCP:
+
+```bash
+uv run ocp-conformance --definition ../routing-server/routing_server/routing.vehicles/0.3.0 \
+  --mcp-command "uv run --directory ../routing-server python routing_server/server.py"
+```
+
+## Where to go from here
+
+- **A real solver.** [Use an optimization solver](/develop/use-a-solver) replaces first fit with OR-Tools, step by step. The [reference servers](https://github.com/optimizationcontextprotocol/servers) solve each published definition with an open-source solver and show how they map the input onto a solver's model.
+- **Solve jobs.** Set `job_support="optional"` in the offer, and clients can run long solves in the background.
+- **Soft constraints and more objectives.** Accept `("hard", "soft")` and weigh penalties in your search. The SDK computes penalties and the combined objective for you.
+- **Test against the cases.** `ocp_sdk.testing` compares your server's answers with the definition's cases from your own test suite; see the [SDK reference](https://github.com/optimizationcontextprotocol/python-sdk/blob/main/docs/reference.md#vendor-the-definition-and-test-against-its-cases).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Call a server" icon="laptop-code" href="/develop/call-a-server">
+    Use your server from a client and check its results
+  </Card>
+  <Card title="Check conformance" icon="list-check" href="/develop/conformance">
+    Read a conformance report, layer by layer
+  </Card>
+  <Card title="Results and solve jobs" icon="clipboard-check" href="/learn/results-and-jobs">
+    What your server's results tell a client
+  </Card>
+  <Card title="routing.vehicles" icon="truck" href="/problems/routing-vehicles-0-3">
+    Every field, rule and constraint of the definition
+  </Card>
+</CardGroup>

@@ -1,0 +1,58 @@
+---
+title: "SDKs and tools"
+description: "The Python SDK, reference servers and conformance runner for building and checking OCP servers and clients."
+---
+
+You can build an OCP server or client from the specification alone: every message is JSON, and the [schema](/specification/draft/schema) defines each one. The SDK and tools below do the protocol work for you, so that you write only the parts specific to your problem.
+
+## SDKs
+
+| SDK | Repository | Covers |
+| --- | --- | --- |
+| Python | [python-sdk](https://github.com/optimizationcontextprotocol/python-sdk), on PyPI as [`ocp-sdk`](https://pypi.org/project/ocp-sdk/) | Servers and clients; HTTP, MCP (stdio and Streamable HTTP) and in-process bindings; checking results with a definition's Evaluator; the `ocp-definition` and `ocp-call` commands |
+
+The Python SDK implements protocol version `2026-12-31`. A server author writes an offer and a solver; the SDK serves the [Problem Definition](/learn/problem-definitions)'s schemas and digest, checks every request, runs the definition's [reference Evaluator](/learn/problem-definitions#the-reference-evaluator) on each plan, decides the status, runs solve jobs, and carries it all over HTTP and MCP. Its client checks every answer and can re-run the Evaluator on any result.
+
+The Python SDK also installs two commands:
+
+- `ocp-definition` works with Problem Definition packages: `check` runs the [definition check](/specification/draft/problem-definitions#the-definition-check), `sync` copies a package into a server or client (or, with `--check`, confirms a copy is current), `fetch` downloads one from a [registry](/develop/registry) with every file checked against its digest, `seal`, `assemble` and `bump-check` pin digests, build the package from its lock and check the version, `new-version` and `draft-expected` prepare a new version and its expected answers, `view` opens a definition as a page in your browser, with its parts, lock and cases, and `init` starts a new definition from the bin packing example in [Create a Problem Definition](/develop/create-a-definition). Servers and clients use `sync` and `fetch`; the other commands are for people who write Problem Definitions, and may move to a package of their own in a later version.
+- `ocp-call` sends one request to a server over HTTP or MCP, checks the answer, and with `--verify` measures a solve result with your copy of the definition's Evaluator; see [Call a server](/develop/call-a-server#from-the-command-line). `--without`, `--objective`, `--constraint` and `--param` change the selection, so a what-if is one command; see [Ask a what-if from the command line](/develop/call-a-server#ask-a-what-if-from-the-command-line).
+
+The SDK follows the specification and copies its schema and Problem Definition packages with the source commit recorded, so its tests fail when a copy falls behind.
+
+## Reference servers
+
+The [reference servers](https://github.com/optimizationcontextprotocol/servers) solve each Problem Definition published with the specification, with open-source solvers and synthetic data. Each is small enough to read in one sitting, is built on the Python SDK, serves MCP or HTTP, and is checked with the conformance runner over both: every check passes or does not apply, except three `infeasible` solves of `inventory.replenishment` 0.2.0, which the runner reports as not tested.
+
+| Server | Problem Definition | Solver |
+| --- | --- | --- |
+| routing-vehicles | [`routing.vehicles`](/problems/routing-vehicles-0-3) 0.3.0, [0.2.0](/problems/routing-vehicles-0-2) | OR-Tools routing |
+| scheduling-shifts | [`scheduling.shifts`](/problems/scheduling-shifts-0-3) 0.3.0, [0.2.0](/problems/scheduling-shifts-0-2) | OR-Tools CP-SAT |
+| inventory-replenishment | [`inventory.replenishment`](/problems/inventory-replenishment-0-3) 0.3.0, [0.2.0](/problems/inventory-replenishment-0-2) | HiGHS |
+
+Each installs and runs from its own folder; uv installs the SDK at the version in the folder's `uv.lock`:
+
+```bash
+git clone https://github.com/optimizationcontextprotocol/servers
+uv run --directory servers/src/routing-vehicles ocp-server-routing-vehicles --http 8101   # HTTP on 127.0.0.1:8101
+uv run --directory servers/src/routing-vehicles ocp-server-routing-vehicles --mcp         # MCP over stdio
+```
+
+## Conformance runner
+
+The [conformance runner](https://github.com/optimizationcontextprotocol/conformance) checks a running server as a black box, over HTTP or MCP, and writes a conformance report. It shares no code with any SDK, so a server built on an SDK is not checked by the same code that built it. See [Check conformance](/develop/conformance).
+
+## Definition check
+
+The [definition check](/specification/draft/problem-definitions#the-definition-check) tests a Problem Definition package before any server is built for it. The specification's repository runs it as `scripts/check-definitions.mjs` on every package published with the specification; the Python SDK's `ocp-definition check` runs the same rules on any package, without Node.js, and the SDK's tests hold the two to the same verdicts. See [Create a Problem Definition](/develop/create-a-definition#write-the-base-and-parts).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    A server for routing.vehicles with the Python SDK
+  </Card>
+  <Card title="Call a server" icon="laptop-code" href="/develop/call-a-server">
+    Solve and check results from Python
+  </Card>
+</CardGroup>

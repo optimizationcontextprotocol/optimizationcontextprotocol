@@ -1,0 +1,19 @@
+---
+title: "프로세스 내 호출(Python)"
+---
+
+프로세스 내 호출 binding은 같은 프로세스 안에 있는 서버를 호출합니다. Python `Adapter` 인터페이스는 작업마다 메서드를 하나씩 정의하며, 전송 방식과는 무관합니다. 이 binding은 신뢰할 수 있는 단일 사용자 프로세스 안의 호출 경계입니다. 인증, 원격 사용자 간 격리, 프로세스를 넘는 복구는 제공하지 않습니다.
+
+| 메서드 | 입력 | 출력 |
+| --- | --- | --- |
+| `get_capability` | `GetCapabilityRequest` | `GetCapabilityResult` 또는 `Failure` |
+| `get_input_schema` | `GetInputSchemaRequest` | `GetInputSchemaResult` 또는 `Failure` |
+| `validate` | `ValidateRequest` | `ValidateResult` 또는 `Failure` |
+| `solve` | `SolveRequest` | `SolveResult` 또는 `Failure` |
+| `evaluate` | `EvaluateRequest` | `EvaluateResult` 또는 `Failure` |
+
+각 메서드는 해당 작업의 규칙을 그대로 따릅니다. `get_input_schema`는 selection을 바꾸지 않고, `validate`는 문제를 풀지 않습니다. `solve`는 직접 호출하더라도 요청을 다시 검증합니다.
+
+## 클라이언트
+
+클라이언트는 capability를 보고 명시적인 `SolveRequest`를 만듭니다. 문제 ID에 따라 동작을 바꾸거나, 자동으로 다른 서버로 넘어가지 않습니다. 클라이언트는 호출자의 입력과 요청을 복사해 두고, 응답의 solve ID, [Problem Definition](/ko/learn/problem-definitions) 버전, 적용된 selection을 복사해 둔 값과 대조합니다. 원격 재시도, [solve job](/ko/specification/draft/server/jobs), 취소는 이 binding에 포함되지 않습니다. 따라서 `jobSupport`가 `required`인 서버는 이 binding으로 사용할 수 없습니다.

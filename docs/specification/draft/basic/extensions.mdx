@@ -1,0 +1,84 @@
+---
+title: "Extensions"
+---
+
+Extensions add data or operations that this version of Core does not define. This page defines how they appear in messages and bindings; how they are developed is on the [Extensions](/extensions/overview) tab.
+
+Conformance to Core never requires an extension. A client and a server use an extension only when both are set up to, and a server offers one only if it lists it in its capability.
+
+An extension adds data to Core messages ([Extension objects](#extension-objects)) or operations of its own ([Extension operations](#extension-operations)). It MUST NOT change the meaning of a Core message or operation for a client that does not use it.
+
+## Extension objects
+
+Each message MAY carry `extensions`: one object whose keys are extension identifiers and whose values are extension objects, the same shape in every message and in the capability. Keying by identifier is how MCP's `_meta` and Kubernetes annotations carry prefixed names: a key appears once, and a receiver looks an extension up by its identifier. A call that the [HTTP binding](/specification/draft/basic/bindings/http#routes) sends without a body, which is get capability, get job and cancel job, carries no extensions; its answer can.
+
+{/* fields: Extension */}
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `version` | string | yes | The version of the extension's definition, matched exactly. At least 1 character. |
+| `required` | boolean | yes | If true, a receiver that does not support the extension rejects the message. |
+| `value` | any JSON value | yes | Extension-defined content. |
+{/* end fields */}
+
+```json
+{
+  "extensions": {
+    "com.example/route-colors": {
+      "version": "1.0.0",
+      "required": false,
+      "value": {"palette": "high-contrast"}
+    }
+  }
+}
+```
+
+Each key MUST be an [identifier](#identifier). JSON leaves an object that repeats a key undefined ([RFC 8259, section 4](https://www.rfc-editor.org/rfc/rfc8259#section-4)); every OCP message is I-JSON, which has no repeated keys ([Message format](/specification/draft/basic#message-format)), so a receiver that sees `extensions` repeat a key rejects the message with `INVALID_REQUEST`. A receiver MUST reject a message with an unknown extension marked `required=true`, with `UNSUPPORTED_EXTENSION`, before solving.
+
+An optional extension MUST NOT carry anything that changes the meaning of the request, such as its objectives, constraints, data or versions; it carries information such as display hints.
+
+A required extension can change how a receiver reads the message. It may say that a Core field holds something other than its usual content, such as a reference to a document in place of the document. A receiver that does not support it rejects the message with `UNSUPPORTED_EXTENSION` before reading any field the extension changes, so such a field is never read the Core way.
+
+## Extension operations
+
+An extension MAY define operations of its own. For each one, the extension's documentation defines its messages and how each binding carries it.
+
+**Messages.** An extension operation's messages carry `protocolVersion`, like every OCP message, and a `kind` that is not a Core kind. The extension publishes a JSON Schema for them. When an extension operation fails, the server returns a Core [`Failure`](/specification/draft/basic#failures), with a Core error code or one the extension defines.
+
+**Names in each binding.** `{name}` is the part of the extension's ID after the slash. Extension operations use these names, so they cannot clash with Core's:
+
+| Binding | Name of an extension operation |
+| --- | --- |
+| HTTP | a path under `/v1/ext/{name}/`, such as `POST /v1/ext/playbooks/plans` |
+| MCP | a tool named `ocp_ext_{name}_{operation}`, such as `ocp_ext_playbooks_create_plan` |
+| In-process | a name the extension defines, which MUST NOT be a Core operation's name |
+
+A server MUST NOT support two extensions whose IDs have the same `{name}`.
+
+**Offering them.** A server offers an extension's operations only while it lists the extension in its capability, and a client calls them only then ([Support](#support)). A server answers a call to an operation it does not offer with `NOT_FOUND`.
+
+## Identifier
+
+An extension's identifier, its key in `extensions`, MUST have the form `{vendor-prefix}/{name}` ([`VendorId`](/specification/draft/schema#vendorid)). The prefix is a reversed domain name that the extension's author controls, as in `com.example/route-colors`. Extensions published with this specification use the prefix `io.optimizationcontextprotocol`. The identifier MUST NOT change when the extension changes stage or moves into Core.
+
+Every vendor-prefixed identifier in OCP has this one form, not only an extension's: a vendor's base, part or definition, a part kind, a combined objective form, a checker, a certificate kind, the assembler, a vendor data key, and a server's own objectives, constraints and metrics. So a server's own constraint `com.example/max-hours` can later become a vendor part with the same ID, and clients that select it change nothing. A vendor's combined objective form and a vendor's certificate kind each come with an extension that defines them, declared in the lock for a form ([Combined objective](/specification/draft/problem-definitions#combined-objective)) and in the capability for a certificate kind, which the capability also lists in `certificateKinds` ([Certificate kinds](/specification/draft/server/capability#certificate-kinds)).
+
+- **The prefix** is two or more labels separated by dots, each of lowercase letters, digits and `-`, starting with a letter and not ending with `-`, as DNS labels are written in reverse ([RFC 1035, section 2.3.1](https://www.rfc-editor.org/rfc/rfc1035#section-2.3.1)), such as `com.example` or `io.optimizationcontextprotocol`.
+- **The name** after the slash is letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit, such as `max-hours`, `max_hours_per_week` or `maxWeeklyHours`.
+
+The pattern is `^[a-z]([a-z0-9-]*[a-z0-9])?(\.[a-z]([a-z0-9-]*[a-z0-9])?)+/[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`. A plain ID, one without a slash, belongs to this specification: a published definition, base or part, or a Core form.
+
+## Version
+
+`version` is the version of the extension's definition. It is matched exactly, and a change that alters meaning MUST get a new version.
+
+## Support
+
+A server MUST list the extensions it supports in its capability's `extensions`, with any settings in `value`. A client MUST NOT use an extension in a request, or call its operations, unless the server listed it under the same identifier with the same `version`.
+
+## Extensions in definitions
+
+A base, a part and a lock ([Bases, parts and locks](/specification/draft/problem-definitions#bases-parts-and-locks)) each carry `extensions` too, keyed the same way, and follow a message's rules: a tool that does not know an extension marked `required=true` refuses the document, and so the lock that pins it; an optional extension changes nothing the document means. An extension in a document adds to it; it never changes what a Core field of the document means, so a tool that reads only Core fields reads them right.
+
+## Promotion to Core
+
+An extension can be promoted into Core in a later protocol version ([how](/extensions/overview#promotion-to-core)). From that `protocolVersion` on, its behavior is part of Core whether or not the extension is listed. Messages with an earlier `protocolVersion` keep using the extension.

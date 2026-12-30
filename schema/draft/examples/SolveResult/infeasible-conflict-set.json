@@ -1,0 +1,92 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "SolveResult",
+  "solveId": "ward-7-march",
+  "problemDefinition": {
+    "id": "scheduling.shifts",
+    "version": "0.3.0",
+    "digest": {
+      "sha256": "055d5486969ed7c4825a83438f8329cf98c0c7310106e3e7920b6dbd643dcf88"
+    }
+  },
+  "appliedSelection": {
+    "objectives": [],
+    "constraints": [
+      {
+        "id": "coverage",
+        "instanceId": "coverage",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {}
+      },
+      {
+        "id": "min_rest",
+        "instanceId": "min_rest",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {
+          "minutes": 660,
+          "employees": []
+        }
+      },
+      {
+        "id": "max_consecutive_working_days",
+        "instanceId": "max_consecutive_working_days",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {
+          "days": 2,
+          "employees": []
+        }
+      },
+      {
+        "id": "max_shifts_per_week",
+        "instanceId": "max_shifts_per_week",
+        "hardness": "hard",
+        "weight": null,
+        "parameters": {
+          "shifts": 5,
+          "employees": []
+        }
+      }
+    ]
+  },
+  "issues": [],
+  "status": "infeasible",
+  "termination": "completed",
+  "solution": null,
+  "combinedObjective": null,
+  "metrics": [],
+  "constraints": [],
+  "objectiveBound": null,
+  "proof": {
+    "claim": "infeasible",
+    "kind": "conflict_set",
+    "checker": {
+      "id": "com.example/shifts-enumeration",
+      "version": "1.0.0",
+      "digest": {
+        "sha256": "dd225b9a8c030d46664d081bba1076e3010200d7ee984c83879ab7bdd58189ab"
+      }
+    },
+    "data": {
+      "instances": ["coverage", "max_consecutive_working_days"],
+      "minimal": true
+    }
+  },
+  "provenance": {
+    "implementation": {"name": "shifts.example", "version": "1.4.0"},
+    "solver": {"name": "enumeration", "version": "1.0.0"},
+    "solveId": "ward-7-march",
+    "solveParameters": {},
+    "limitations": [],
+    "fingerprints": {
+      "input": {
+        "sha256": "887dd2aba5e2f74d41385d975a2f6f7ab11b7967df91de050e9a5a8a89107f7d"
+      },
+      "selection": {
+        "sha256": "4f2dbced5c96c8db3dc13abbcc88065a722d55135aad63b33d255d3cd150d22a"
+      }
+    }
+  }
+}

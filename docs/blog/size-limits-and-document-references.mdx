@@ -1,0 +1,102 @@
+---
+title: "Request size is the server's to declare, and large documents travel by reference"
+sidebarTitle: "Size limits and document references"
+description: "A fixed 128 KiB HTTP limit held a routing request to about 100 visits. Servers now declare their own limits, and any input can be sent as a link pinned by its SHA-256."
+---
+
+**December 11, 2026** · OCP maintainers
+
+<Info>
+The HTTP binding used to fix requests at 128 KiB. A [`routing.vehicles`](/problems/routing-vehicles-0-1) request carries a distance matrix, so that limit held it to about 100 visits, while the same request over MCP went through at 400. Two changes followed: each server now declares its own size limits in its capability, with 128 KiB as a floor every server must accept, and a whole input or solution can be sent by reference, pinned by its SHA-256.
+</Info>
+
+<Note>
+**Update, later the same day.** Size limits stay in Core. Document references moved out of Core into an extension, `io.optimizationcontextprotocol/document-references`, which is not published yet: a server lists it in its capability's `extensions` with the settings that were `documentReferences`, and a request that sends a reference lists it as required. The rules below are unchanged and will be published with the extension.
+</Note>
+
+## What we found
+
+In our [study of one client against two routing servers](/blog/swap-and-check-servers), we sent the same `routing.vehicles` requests over both bindings. A routing input carries a full distance and duration matrix, so its size grows with the square of the number of places.
+
+<img className="block dark:hidden" src="/images/blog/request-size-light.svg" alt="Log-log line chart of request size against visits: 2 KiB at 10 visits, 9 KiB at 25, 28 KiB at 50, 105 KiB at 100, 417 KiB at 200 and 1.6 MiB at 400, against a dashed line at the old 128 KiB HTTP limit, which the line crosses between 100 and 200 visits." />
+<img className="hidden dark:block" src="/images/blog/request-size-dark.svg" alt="Log-log line chart of request size against visits: 2 KiB at 10 visits, 9 KiB at 25, 28 KiB at 50, 105 KiB at 100, 417 KiB at 200 and 1.6 MiB at 400, against a dashed line at the old 128 KiB HTTP limit, which the line crosses between 100 and 200 visits." />
+
+| Visits | Request size (compact JSON) | Over HTTP, 128 KiB limit | Over MCP (standard input and output) |
+| --- | --- | --- | --- |
+| 100 | 107,082 bytes | Solved | Solved |
+| 200 | 427,458 bytes | Refused as too large | Solved |
+| 400 | 1,717,260 bytes | Connection closed while sending | Solved |
+
+A few hundred stops is an ordinary day for one depot, so the HTTP binding could not carry a routine request for a published definition. And the same server, given the same request, solved it or refused it depending on how the message traveled. OCP's rule is that delivery does not change meaning; here it decided what could be solved at all.
+
+Two smaller problems showed up on the way. At 200 visits the server answered correctly, HTTP 413 with `LIMIT_EXCEEDED`, but its answer carried no solve ID because the server never read the body, and the SDK client rejected the answer as a mismatch. At 400 visits the server closed the connection before reading the body, and the client saw a raw broken pipe. Either way the caller could not tell "too large" from "the server is broken".
+
+## What changed
+
+### Each server declares its size limits
+
+The capability now has a required `sizeLimits`, beside the time limits in `budget`: for each network binding the server serves, the largest request it accepts and the largest response it sends.
+
+```json
+"sizeLimits": {
+  "http": {"maxRequestBytes": 16777216, "maxResponseBytes": 16777216}
+}
+```
+
+- **The limit is the server's** because the server pays for it, in memory and time, and **declared** because a client must know it before it builds a request. This is how OCP already treats the time limit.
+- **128 KiB is a floor, not a default.** Every server accepts requests of at least 128 KiB and can send responses of at least 1 MiB, the old fixed limits. A client that kept its requests within them before is accepted by every server now. A default would have let a server declare less and refuse those requests.
+- **The reference Python server declares 16 MiB** each way on HTTP unless its operator sets other limits.
+- **A refused request answers clearly.** A request over the limit gets `LIMIT_EXCEEDED` with a null solve ID, since the server did not read it, and a client accepts that null as the answer to its call. A client that loses the connection while sending more than the declared limit reports it as that limit.
+
+The details are in the capability's [Size limits](/specification/draft/server/capability#size-limits) and the HTTP binding's [Size limits](/specification/draft/basic/bindings/http#size-limits).
+
+### Documents can travel by reference
+
+A larger limit only moves the wall. For inputs too large for any message, a request can now carry a **document reference** in place of the whole input, or of the solution an evaluate request measures, and a solve can ask for its solution back by reference:
+
+```json
+{
+  "uri": "https://data.example.com/deliveries-005/input.json",
+  "digest": {"sha256": "0a0470e1b5ac7fe60c80c421e05dbe5fdefd77129f64cb19eb688f02c6d4a4d3"},
+  "size": 968,
+  "mediaType": "application/json"
+}
+```
+
+- **The digest keeps the meaning in the request.** It pins the document's exact bytes, so a request by reference still carries everything that decides what it means. A server that fetches different bytes refuses them with the new error code `DOCUMENT_UNAVAILABLE`.
+- **Only whole documents.** A reference stands for a whole input or solution, never for part of one such as the matrix, so a Problem Definition's schemas and Evaluator only ever read plain values. Once fetched, a document is checked exactly as if it had been sent inline.
+- **Declared, like everything else.** The extension's settings in the capability say which URI schemes the server fetches, the largest document it fetches, and whether, and for how long, it keeps solutions it returns by reference.
+- **Fetching is guarded.** A reference makes a server fetch an address the client chose, so a server applies its own fetch policy against server-side request forgery: for example, it refuses private addresses and redirects, and bounds time and bytes. OCP defines no credentials for references; the URI itself grants access, as a pre-signed URL does.
+
+The shape follows the [OCI content descriptor](https://github.com/opencontainers/image-spec/blob/main/descriptor.md). The pattern is common: MCP tools return resource links instead of contents, A2A carries files by URI, and Google's Route Optimization batch API reads requests from and writes results to Cloud Storage. The full rules will be published with the extension.
+
+## What we considered and did not do
+
+- **A larger fixed limit in the binding.** Any fixed number is wrong for some server, and still invisible to the client until a request fails.
+- **Limits in free text,** in the capability's `limitations`. That is where the old limit sat, and a client cannot check free text.
+- **References for individual fields,** such as only the distance matrix. Every definition's schemas and Evaluator would then have to read "a value or a link", and every server would have to resolve links inside the input.
+
+## Who has to change
+
+Every server adds `sizeLimits` to its capability; the Python SDK does it for servers built on it, and the [reference servers](https://github.com/optimizationcontextprotocol/servers) already declare them. A server that takes references lists the document references extension; one that takes none lists nothing and works as before. The [conformance runner](https://github.com/optimizationcontextprotocol/conformance) checks the declared limits, and the references of a server that lists the extension. No published Problem Definition changes.
+
+## Limits of the evidence
+
+The threshold comes from one definition with synthetic instances, measured in compact JSON; other definitions grow differently with size. Document references are new: the Python SDK and the reference servers are their first users, and the design will meet its first real storage setups after this post.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Extensions" icon="puzzle-piece" href="/extensions/overview">
+    What an extension is, and how one is written and promoted
+  </Card>
+  <Card title="HTTP binding" icon="plug" href="/specification/draft/basic/bindings/http">
+    Size limits on each binding, and what a client does when it hits one
+  </Card>
+  <Card title="Get capability" icon="id-card" href="/specification/draft/server/capability#size-limits">
+    The `sizeLimits` a server declares
+  </Card>
+  <Card title="Swap the server, keep the numbers" icon="chart-line" href="/blog/swap-and-check-servers">
+    The study that found the limit
+  </Card>
+</CardGroup>

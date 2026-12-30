@@ -1,0 +1,14 @@
+{
+  "protocolVersion": "2026-12-31",
+  "kind": "GetInputSchemaRequest",
+  "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+  "objectives": [
+    {"id": "minimize_total_distance", "weight": 1}
+  ],
+  "constraints": [
+    {"id": "weight_capacity", "hardness": "hard"},
+    {"id": "time_windows", "hardness": "hard"},
+    {"id": "shifts", "hardness": "hard"},
+    {"id": "all_visits_assigned", "hardness": "hard"}
+  ]
+}

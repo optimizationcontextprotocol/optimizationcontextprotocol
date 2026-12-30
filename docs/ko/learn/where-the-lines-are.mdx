@@ -1,0 +1,75 @@
+---
+title: "OCP가 다루는 범위"
+description: "OCP가 규격으로 정하는 것, 도구로 지원하는 것, 각 구현에 맡기는 것을 설명합니다."
+---
+
+OCP 주변에는 이미 많은 것이 만들어져 있습니다. solver, 모델, 서버, 애플리케이션, Registry, 배포 플랫폼이 그렇습니다. 이 페이지는 이 가운데 OCP가 규격으로 정하는 것, 지원하는 것, 관여하지 않는 것을 구분합니다. 규범으로 짧게 정리한 내용은 규격의 [OCP가 아닌 것](/ko/specification/draft/architecture#ocp가-아닌-것)에 있습니다.
+
+## 판단 기준 하나
+
+> 다른 사람이 만든 서버도 이 일을 해야 클라이언트가 그 서버와 함께 동작할 수 있는가?
+
+그렇다면 OCP에 속합니다. 그렇지 않다면 구현 하나가 일하는 방식일 뿐이며, OCP는 관여하지 않습니다.
+
+이 기준은 OCP의 [설계 원칙](/ko/specification/draft/architecture#설계-원칙)에서 나옵니다. 클라이언트에게 서버는 블랙박스입니다. 클라이언트가 볼 수 있는 것은 서버가 밝히는 것, 받는 것, 돌려주는 것뿐입니다. 클라이언트가 볼 수 없는 것은 OCP가 정하지 않습니다.
+
+## 다섯 계층
+
+**프로토콜(Core)**은 클라이언트와 최적화 서버 사이의 메시지입니다. capability, 입력 스키마, validate, solve, job, evaluate, 결과가 여기에 속합니다. OCP 규격이 Core를 정하며, 모든 OCP 서버가 Core를 따릅니다.
+
+**[Problem Definition](/ko/learn/problem-definitions)**은 한 종류의 문제를 여럿이 함께 쓸 수 있게 정한 것입니다. 입력 스키마와 solution 스키마, objective, constraint, metric, 규칙, 모든 수치를 계산하는 [참조 Evaluator](/ko/learn/problem-definitions#참조-evaluator), case가 들어 있습니다. Problem Definition 작성자가 작성해 공개하며, 서버는 Problem Definition을 하나 이상 제공합니다.
+
+**Extension**은 선택 기능을 한 번만 정해 둔 것입니다. 그래서 그 기능을 제공하는 서버는 모두 같은 방식으로 제공합니다. OCP 프로젝트가 작성할 수도 있고, 누구나 자신의 접두사로 다른 Extension을 작성할 수 있습니다. 서버는 원할 때만 채택합니다. [Extension](/ko/extensions/overview)을 참고하십시오.
+
+**생태계 도구**는 SDK, conformance runner, Registry, Problem Definition 작성 도구입니다. OCP 프로젝트와 누구든 이런 도구를 만들 수 있으며, 공개되어 있고 벤더 중립적입니다. 서버가 이 도구를 반드시 써야 하는 것은 아닙니다.
+
+**구현**은 서버를 어떻게 만들고, 운영하고, 확장하고, 가격을 매기고, 사용자에게 보여 주는지입니다. 각 벤더가 정하며, OCP는 정하지 않습니다.
+
+컨테이너 생태계에도 같은 계층이 있습니다. OCI 규격(프로토콜), 이미지와 base 이미지(함께 쓰는 콘텐츠), CSI와 CNI(선택 인터페이스), Docker CLI와 BuildKit(도구), Docker Desktop이나 관리형 Kubernetes 서비스(제품)입니다.
+
+## 자주 묻는 질문은 어느 계층에 속하는가
+
+**job.** 클라이언트가 solve를 시작하고, job으로 진행을 확인하고, 결과를 읽습니다. 여기까지가 Core입니다. endpoint 뒤에서는 job 실행기 하나가 여러 서버를 맡을 수도 있고, 서버마다 따로 둘 수도 있습니다. 게이트웨이 하나가 여러 solver 앞에 설 수도 있습니다. 클라이언트는 이 차이를 알 수 없으므로 OCP는 정하지 않습니다. 여러 solver 앞에 선 게이트웨이는 클라이언트가 보기에 OCP 서버 하나, 또는 여러 개입니다.
+
+**solver와 모델.** OCP는 클라이언트가 풀고 싶은 문제를 그 문제의 용어로 표현하는 데서 멈춥니다. solver용 정식화(formulation)는 다루지 않습니다. 정식화에는 MPS와 LP 파일, MiniZinc와 FlatZinc, MathOptInterface 같은 자체 표준이 있습니다. 도메인 문제를 정식화로 옮기고 solver를 고르는 일은 서버 내부의 일입니다. OCP가 문제에서 멈추기 때문에 클라이언트가 서버를 다른 서버로 바꿀 수 있습니다.
+
+**결과 보여 주기.** 계획을 사람에게 보여 주는 일은 클라이언트의 몫이므로 Core가 아닙니다. 다만 경로 계획은 지도에서, 근무표는 타임라인에서 읽기 좋다는 지식은 여럿이 함께 쓰는 지식이므로 Problem Definition과 함께 두는 것이 맞습니다. 이런 것이 Extension의 영역입니다. 선택 사항이고, 한 번만 정하며, 제공하는 서버마다 같습니다. MCP도 대화형 인터페이스를 Extension으로 추가하면서 같은 판단을 했습니다.
+
+**Extension 일반.** Extension은 "OCP가 신경 쓰지 않는 것"이 아닙니다. 모든 서버가 해야 하는 일의 범위 밖에 있을 뿐이며, 어디서 제공하든 같게 동작하도록 정해 둔 것입니다.
+
+**서버가 추가하는 것.** 서버는 자체 objective, constraint, metric을 제공할 수 있습니다. 이때 이름 앞에 서버 자신의 도메인을 붙이고, 의미를 밝혀야 합니다. 클라이언트는 capability에서 이를 볼 수 있습니다. conformance 보고서는 이 항목들을 서버가 선언한 것으로 표시하며, Problem Definition에 비추어 검사하지 않았다고 밝힙니다.
+
+**Evaluator.** Problem Definition의 참조 Evaluator는 Problem Definition의 일부입니다. Evaluator가 있어서 누구나 모든 수치를 검사할 수 있습니다. 시간 창 지연이나 용량 초과처럼 Evaluator에서 다시 쓸 수 있는 구성 요소는 Problem Definition 작성을 돕는 생태계 도구이며, 프로토콜의 일부가 아닙니다.
+
+## OCP가 아닌 것
+
+아래 항목마다 OCP가 무엇이 아닌지, 그 이유, 그리고 그 일을 대신 맡는 것을 적었습니다.
+
+- **전송 프로토콜이나 RPC 프로토콜이 아닙니다.** OCP는 다른 프로토콜에 실려 전달됩니다. 대신 맡는 것: MCP, HTTP.
+- **에이전트끼리 협업하는 프로토콜이 아닙니다.** OCP 서버는 에이전트가 호출하는 도구이지, 대등한 상대가 아닙니다. 대신 맡는 것: A2A 같은 에이전트 간 프로토콜.
+- **모델링 언어가 아닙니다.** [Problem Definition](/ko/learn/problem-definitions)은 한 유형의 문제에 대해 한 번 작성해 두는 고정된 모델입니다. 클라이언트는 모델이 아니라 데이터를 보내고, Problem Definition이 제공하는 것 중에서 고를 뿐입니다. 대신 맡는 것: AMPL, Pyomo, MPS 같은 모델링 언어와 형식.
+- **solver API가 아닙니다.** 서버는 solver를 감쌀 뿐이며, OCP가 solver의 인터페이스를 대신하지 않습니다. 대신 맡는 것: OR-Tools나 PyVRP 같은 solver 자체 API.
+- **워크플로 엔진이 아닙니다.** [solve job](/ko/specification/draft/server/jobs)은 solve 한 번만 다룹니다. 여러 solve, 승인, 업무 프로세스를 이어 붙이지 않습니다. 대신 맡는 것: 애플리케이션.
+- **데이터 플랫폼이 아닙니다.** 문제는 요청에 담겨 전달됩니다. 요청 안에 직접 넣거나, 이를 허용하는 Extension을 써서 클라이언트가 보관하는 문서를 참조로 가리킵니다. 서버는 solve job이 살아 있는 동안과 solution에 명시한 보존 기간이 지나면 아무것도 보관하지 않습니다. 대신 맡는 것: 애플리케이션과 그 데이터 저장소.
+- **품질 보증이 아닙니다.** [Conformance](/ko/specification/draft/conformance)는 서버가 프로토콜을 따른다는 것을 보여 줄 뿐, solution이 좋다는 것을 보여 주지 않습니다. 대신 맡는 것: 벤치마크와 평가.
+
+## 프로토콜과 제품
+
+프로토콜과 제품이 자라는 순서는 저마다 다릅니다. Docker는 제품이 먼저였고, 다른 회사들도 같은 이미지를 다뤄야 하자 Docker에서 OCI 규격을 뽑아냈습니다. Kubernetes는 오픈소스 소프트웨어이며, 그 API가 표준이 되었고 conformance 프로그램이 이를 유지합니다. MCP는 프로토콜로 시작했고, 그 주위에 제품이 만들어졌습니다. OCP는 MCP의 순서를 따르면서, Kubernetes처럼 처음부터 conformance 프로그램을 둡니다. OCP 위에 만든 제품은 OCP를 사용하는 것이지, 그 제품이 곧 OCP는 아닙니다.
+
+## 다음 단계
+
+<CardGroup cols={2}>
+  <Card title="아키텍처 개요" icon="sitemap" href="/ko/learn/architecture">
+    교환에 참여하는 구성 요소와 서버가 제공하는 작업
+  </Card>
+  <Card title="Extension" icon="puzzle-piece" href="/ko/extensions/overview">
+    한 번만 정해 두는 선택 기능
+  </Card>
+  <Card title="SDK와 도구" icon="toolbox" href="/ko/develop/sdks">
+    SDK, 참조 서버, conformance runner
+  </Card>
+  <Card title="규격: 아키텍처" icon="book" href="/ko/specification/draft/architecture">
+    규범으로 정한 범위와 설계 원칙
+  </Card>
+</CardGroup>

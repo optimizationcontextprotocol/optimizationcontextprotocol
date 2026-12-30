@@ -1,0 +1,282 @@
+---
+title: "최적화 solver 사용하기"
+description: "튜토리얼 서버의 first fit 규칙을 실제 solver로 바꿉니다. 모델을 만들고, 시간 제한을 지키고, 증명한 것만 주장하는 방법을 다룹니다."
+---
+
+[OCP 서버 만들기](/ko/develop/build-server)에서 만든 서버는 자리가 있는 첫 번째 차량에 방문을 배정합니다. 이 페이지에서는 그 규칙을 OR-Tools의 제약 solver인 [CP-SAT](https://developers.google.com/optimization/cp)으로 바꿉니다. 그러면 서버가 가장 짧은 경로를 찾고, 가장 짧다는 것이 증명되었는지도 알려 줍니다.
+
+어떤 solver를 쓰든 필요한 세 가지를 배웁니다.
+
+1. 입력을 solver의 모델로 옮깁니다.
+2. 시간 제한에 이르거나 job이 취소되면 멈춥니다.
+3. solver가 끝난 상태를 `Proposal`로 옮기고, 증명한 것만 주장합니다.
+
+## 준비 사항
+
+- [OCP 서버 만들기](/ko/develop/build-server)에서 완성한 `routing-server` 프로젝트
+- 그 프로젝트에 추가한 solver:
+
+```bash
+uv add ortools
+```
+
+## solver 작성하기
+
+아래 세 블록을 순서대로 이어 `routing_server/cp_sat.py`를 만듭니다. 세 블록은 한 파일입니다.
+
+### 입력 읽기
+
+```python routing_server/cp_sat.py
+"""Routes from CP-SAT, OR-Tools' constraint solver."""
+
+import threading
+from datetime import UTC, datetime, timedelta
+
+from ocp_sdk import Proposal, SolveTask
+from ortools.sat.python import cp_model
+
+UNITS = 1000  # CP-SAT works in whole numbers: weights, volumes and distances are counted in thousandths
+
+
+def solve(task: SolveTask) -> Proposal:
+    problem = task.input
+    selected = {constraint["id"] for constraint in task.constraints}
+    visits = {visit["id"]: visit for visit in problem["visits"]}
+    vehicles = {vehicle["id"]: vehicle for vehicle in problem["vehicles"]}
+    exact = True  # whether the model states the problem without rounding
+
+    def units(number: float) -> int:
+        nonlocal exact
+        exact = exact and number * UNITS == round(number * UNITS)
+        return round(number * UNITS)
+
+    # Times are whole seconds after `epoch`, within a horizon that leaves room for any order of the visits.
+    windows = [v["timeWindow"] for v in visits.values() if "timeWindow" in v and "time_windows" in selected]
+    shifts = [v["shift"] for v in vehicles.values() if "shift" in v and "shifts" in selected]
+    moments = [datetime.fromisoformat(w[side]) for w in windows + shifts for side in ("start", "end")]
+    epoch = min(moments, default=datetime(2030, 1, 1, tzinfo=UTC))
+    durations = problem["matrix"]["durations"]
+    longest = max(map(max, durations))
+    room = sum(v.get("serviceTime", 0) for v in visits.values()) + (len(visits) + 1) * longest
+    last = max(((m - epoch).total_seconds() for m in moments), default=0)
+
+    def seconds(text: str) -> int:
+        nonlocal exact
+        after = (datetime.fromisoformat(text) - epoch).total_seconds()
+        exact = exact and after == int(after)
+        return int(after)
+```
+
+CP-SAT은 정수로 계산하지만 입력은 정수가 아닐 수 있습니다. `units`와 `seconds`가 값을 변환하고, `exact`는 변환하면서 잃은 것이 있는지 기억합니다. 이 값은 마지막에 중요합니다. 반올림한 모델에 대한 증명은 클라이언트의 문제에 대한 증명이 아니기 때문입니다.
+
+시간대와 근무 시간은 클라이언트가 그 constraint를 선택했을 때만 읽습니다. 입력의 필드는 데이터일 뿐이며, 그 필드가 계획을 제한하는지는 selection이 정합니다.
+
+### 모델 만들기
+
+```python routing_server/cp_sat.py
+    model = cp_model.CpModel()
+    nodes = {node: i for i, node in enumerate(problem["matrix"]["nodes"])}
+    distances = problem["matrix"]["distances"]
+    depot = nodes[problem["depot"]]
+    stops = list(visits)
+    start = {v: model.new_int_var(-room, int(last) + room, f"start {v}") for v in stops}
+    served = {v: [] for v in stops}  # for each visit, one literal per vehicle
+    legs, departure, routes = [], {}, {}
+
+    for k, vehicle in vehicles.items():
+        departure[k] = model.new_int_var(-room, int(last) + room, f"departure {k}")
+        back = model.new_int_var(-room, int(last) + 2 * room, f"return {k}")
+        idle = model.new_bool_var(f"{k} stays at the depot")
+        arcs, onboard = [(0, 0, idle)], {}
+        for i, v in enumerate(stops, 1):
+            here = nodes[v]
+            service = visits[v].get("serviceTime", 0)
+            onboard[v] = model.new_bool_var(f"{k} serves {v}")
+            served[v].append(onboard[v])
+            arcs.append((i, i, ~onboard[v]))
+            allowed = set(visits[v].get("requiredSkills", [])) <= set(vehicle.get("skills", []))
+            if not allowed or visits[v].get("preassignedVehicle", k) != k:
+                model.add(onboard[v] == 0)
+            first, final = model.new_bool_var(""), model.new_bool_var("")
+            arcs += [(0, i, first), (i, 0, final)]
+            legs += [(units(distances[depot][here]), first), (units(distances[here][depot]), final)]
+            model.add(start[v] >= departure[k] + durations[depot][here]).only_enforce_if(first)
+            model.add(back == start[v] + service + durations[here][depot]).only_enforce_if(final)
+            for j, w in enumerate(stops, 1):
+                if v != w:
+                    there, leg = nodes[w], model.new_bool_var("")
+                    arcs.append((i, j, leg))
+                    legs.append((units(distances[here][there]), leg))
+                    model.add(start[w] >= start[v] + service + durations[here][there]).only_enforce_if(leg)
+        model.add_circuit(arcs)
+        for size in ("weight", "volume"):
+            if f"{size}_capacity" in selected and size in vehicle["capacity"]:
+                load = sum(units(visits[v]["demand"].get(size, 0)) * onboard[v] for v in stops)
+                model.add(load <= units(vehicle["capacity"][size]))
+        if "shifts" in selected and "shift" in vehicle:
+            model.add(departure[k] >= seconds(vehicle["shift"]["start"]))
+            model.add(back <= seconds(vehicle["shift"]["end"])).only_enforce_if(~idle)
+        routes[k] = arcs
+
+    for v, visit in visits.items():
+        must = "all_visits_assigned" in selected or "preassignedVehicle" in visit
+        model.add(sum(served[v]) == 1 if must else sum(served[v]) <= 1)
+        if "time_windows" in selected and "timeWindow" in visit:
+            model.add(start[v] >= seconds(visit["timeWindow"]["start"]))
+            model.add(start[v] + visit.get("serviceTime", 0) <= seconds(visit["timeWindow"]["end"]))
+    model.minimize(sum(distance * leg for distance, leg in legs))
+```
+
+차량마다 depot을 지나는 순환 경로가 하나씩 있고, 차량이 맡지 않는 방문은 자기 자신으로 돌아오는 호를 가집니다. 모델을 [`routing.vehicles`](/ko/problems/routing-vehicles-0-3) 페이지와 비교해 보십시오.
+
+- **규칙은 항상 지킵니다.** 필요한 기술, 미리 지정된 차량, 시간의 앞뒤 관계는 클라이언트가 무엇을 선택하든 모델에 들어갑니다.
+- **constraint는 선택되었을 때 지킵니다.** 용량, 시간대, 근무 시간, 모든 방문 배정에는 각각 `if`가 있습니다.
+
+### 탐색하고 보고하기
+
+```python routing_server/cp_sat.py
+    solver = cp_model.CpSolver()
+    task.start_search()  # the time limit counts from here, not from the start of the model building
+    solver.parameters.max_time_in_seconds = max(task.time_left_s(), 0.001)
+    done = threading.Event()
+
+    def stop_when_told() -> None:
+        while not done.wait(0.05):
+            if task.should_stop():
+                solver.stop_search()
+
+    watcher = threading.Thread(target=stop_when_told)
+    watcher.start()
+    try:
+        status = solver.solve(model)
+    finally:
+        done.set()
+        watcher.join()
+    task.end_search()
+
+    proved = status in (cp_model.OPTIMAL, cp_model.INFEASIBLE)
+    termination = "completed" if proved else "cancelled" if task.stop_requested() else "time_limit"
+    if status == cp_model.INFEASIBLE:
+        return Proposal(solution=None, termination=termination, claim="infeasible" if exact else None)
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return Proposal(solution=None, termination=termination)
+
+    def moment(at: int) -> str:
+        return (epoch + timedelta(seconds=at)).isoformat()
+
+    solution = {"routes": []}
+    for k, arcs in routes.items():
+        after = {i: j for i, j, used in arcs if solver.boolean_value(used)}
+        mine, here = [], after[0]
+        while here != 0:
+            mine.append(stops[here - 1])
+            here = after[here]
+        if mine:
+            solution["routes"].append(
+                {
+                    "vehicle": k,
+                    "departure": moment(solver.value(departure[k])),
+                    "stops": [{"visit": v, "start": moment(solver.value(start[v]))} for v in mine],
+                }
+            )
+    if status == cp_model.OPTIMAL and exact:
+        value = task.measure(solution)["combinedObjective"]
+        return Proposal(solution, termination, claim="optimal", objective=value, bound=value)
+    return Proposal(solution, termination)
+```
+
+- **시간 제한은 탐색에만 적용됩니다.** `task.start_search()`는 모델을 만든 뒤에 시계를 시작하고, `task.time_left_s()`는 solver가 쓸 수 있는 시간을 알려 줍니다.
+- **취소된 job도 멈춥니다.** CP-SAT은 끝날 때까지 반환하지 않으므로, 작은 스레드가 `task.should_stop()`을 확인하고 solver를 멈춥니다.
+- **숫자는 Evaluator가 계산합니다.** `task.measure(solution)`은 weight와 scale까지 반영해 definition이 정한 대로 combined objective를 돌려주므로 직접 다시 계산하지 않아도 됩니다.
+
+## 서버에서 사용하기
+
+`routing_server/server.py`에서 기존 `solve`를 포함해 `def main()` 위의 내용을 모두 다음으로 바꿉니다.
+
+```python routing_server/server.py
+"""An OCP server for routing.vehicles 0.3.0: routes from OR-Tools CP-SAT, built with the OCP Python SDK."""
+
+import argparse
+from pathlib import Path
+
+from cp_sat import solve
+from ocp_sdk import ConstraintOffer, Offer, Server
+from ortools import __version__ as ortools_version
+
+PACKAGE = Path(__file__).parent / "routing.vehicles" / "0.3.0"
+
+OFFER = Offer(
+    server_info={"name": "cp-sat-routing", "version": "0.2.0"},
+    solver_info={"name": "OR-Tools CP-SAT", "version": ortools_version},
+    objectives=["minimize_total_distance"],
+    constraints=[
+        ConstraintOffer("weight_capacity"),
+        ConstraintOffer("volume_capacity"),
+        ConstraintOffer("time_windows"),
+        ConstraintOffer("shifts"),
+        ConstraintOffer("all_visits_assigned"),
+    ],
+    suggested_selection={
+        "objectives": [{"id": "minimize_total_distance", "weight": 1}],
+        "constraints": [
+            {"id": "weight_capacity", "hardness": "hard"},
+            {"id": "time_windows", "hardness": "hard"},
+            {"id": "shifts", "hardness": "hard"},
+            {"id": "all_visits_assigned", "hardness": "hard"},
+        ],
+    },
+    budget={"minTimeLimitMs": 1, "maxTimeLimitMs": 60000},
+    job_support="optional",
+    limitations=["Exact model for tens of visits. Weights, volumes and distances finer than 0.001 are rounded, and nothing is then claimed optimal or infeasible"],
+)
+```
+
+`solver_info`는 모든 결과에 나타나므로 실제로 실행한 solver의 이름과 버전을 적습니다. `job_support="optional"`을 설정하면 클라이언트가 오래 걸리는 solve를 [solve job](/ko/learn/results-and-jobs)으로 실행할 수 있습니다.
+
+## 실행해 보기
+
+```bash
+uv run python routing_server/try_it.py
+```
+
+```text
+optimal 16500.0
+```
+
+이 작은 문제에서는 first fit도 같은 경로를 찾았지만 `feasible`이라고만 말할 수 있었습니다. CP-SAT은 더 짧은 경로가 없다는 것을 증명했습니다.
+
+이어서 전과 같이 [conformance runner](/ko/develop/build-server#conformance-확인하기)를 실행합니다. 마지막 줄에 `every check passed or does not apply`가 나와야 합니다.
+
+## 어떤 결과를 보고할까
+
+| solver의 상태 | 반환할 값 | 클라이언트가 보는 것 |
+| --- | --- | --- |
+| 최선의 계획을 증명함 | 계획, `completed`, `objective`와 `bound`를 담은 `claim="optimal"` | `optimal`과 solver의 이름이 적힌 proof |
+| 계획은 있으나 시간이 다 됨 | 계획, `time_limit` | `feasible` |
+| 가능한 계획이 없음을 증명함 | 계획 없음, `completed`, `claim="infeasible"` | `infeasible`과 proof |
+| 시간 안에 계획을 찾지 못함 | 계획 없음, `time_limit` | `unknown` |
+| 취소되어 멈춤 | 그때까지 가장 좋은 계획 또는 없음, `cancelled` | `feasible` 또는 `unknown` |
+
+시간이 다 된 것은 결코 `infeasible`이 아닙니다. 모델이 문제를 단순하게 바꾸었다면 `claim`을 넣지 마십시오. 그 계획도 여전히 쓸모가 있으며 Evaluator가 똑같이 측정합니다.
+
+## 다른 solver 사용하기
+
+모델만 바뀌고 나머지는 그대로입니다. CP-SAT이 아닌 solver를 쓴다면 다음을 확인하십시오.
+
+- **시간 제한을 받는 방식.** 모델을 읽는 시간도 포함하는지 확인합니다.
+- **밖에서 멈추는 방법.** callback, 다른 스레드, 별도 프로세스 중 무엇을 써야 하는지 확인합니다.
+- **허용 오차.** 1%의 gap은 최선의 계획이라는 증명이 아닙니다. 허용한 gap을 `relative_gap_tolerance`나 `absolute_gap_tolerance`에 적습니다.
+- **출력하는 내용.** MCP에서는 표준 출력이 메시지를 전달하므로, solver의 로그를 끄거나 표준 오류로 보냅니다.
+
+이 모델은 방문이 수십 개인 문제에 알맞습니다. 더 큰 문제를 위한 경로 탐색, soft constraint, rank가 있는 objective는 [참조 서버](https://github.com/optimizationcontextprotocol/servers)에서 볼 수 있습니다.
+
+## 다음 단계
+
+<CardGroup cols={2}>
+  <Card title="결과와 solve job" icon="clipboard-check" href="/ko/learn/results-and-jobs">
+    각 status와 termination이 클라이언트에게 알려 주는 것
+  </Card>
+  <Card title="서버를 외부에 공개하기" icon="cloud-arrow-up" href="/ko/develop/deploy">
+    다른 사람이 서버를 호출하게 하기
+  </Card>
+</CardGroup>

@@ -1,0 +1,66 @@
+---
+title: "Why OCP"
+description: "Every solver sits behind a different API, and their numbers cannot be compared or checked. What OCP standardizes to fix that, and what it leaves alone."
+---
+
+**December 11, 2026** · OCP maintainers
+
+<Info>
+Every optimization service speaks its own language, so its answers cannot be compared with another's or checked by the caller. OCP fixes the meaning of a problem once, in a shared Problem Definition with a reference Evaluator, and leaves everything else to each server.
+</Info>
+
+## The problem
+
+Teams that use optimization rarely stay with one solver. They try a second vendor, upgrade a version, change a setting, or hold a solver's plan up against a planner's own. Each time, someone writes glue.
+
+The glue is not only a new request format. The meaning moves too:
+
+- One routing service treats a time window as a hard limit, another as a preference with a penalty.
+- One says "optimal" for the best plan it found in the time it had, another only for a plan it proved best.
+- One may count the drive back to the depot in its total distance, another may not, and neither says so in the response.
+
+So two services given "the same" problem return numbers that cannot be put side by side, and the caller has no way to check either. The only defense is a script that re-scores every plan by hand, rewritten for every service. That script is also the only thing that stands between the caller and a service that reports a better number than its plan earns.
+
+AI assistants make this sharper. An assistant that plans tomorrow's deliveries through a tool call has to tell its user which time windows the plan keeps and which it breaks. It cannot do that honestly if the tool's own report is the only source.
+
+## What OCP standardizes
+
+OCP puts the shared part in one place, so that it is written once instead of once per pair of client and service:
+
+- **A Problem Definition** fixes one class of problems: its input and solution schemas, the objectives and constraints a client can choose, their units, and the metrics a result reports. [`routing.vehicles`](/problems/routing-vehicles-0-3) is one.
+- **A reference Evaluator** ships with every definition. It is a small program that measures any plan, so every number a server reports is one the client can compute itself. See [Problem Definitions and Evaluators](/learn/problem-definitions).
+- **The protocol** (Core) is the handful of messages between a client and a server: what the server offers, what input a choice needs, validate, solve, solve jobs and evaluate. It knows nothing about vehicles or shifts.
+- **Conformance** checks a running server as a black box against Core and against each definition it serves, with a runner that shares no code with any SDK.
+
+A client reads what a server offers, sends a problem with an explicit choice of objectives and constraints, and gets back a plan that says what was found, how sure the server is, and which software produced it. If a second server serves the same definition, the same request goes to it unchanged.
+
+## What OCP leaves alone
+
+The test we use for every proposal is one question: *would a server built by someone else need to do this for a client to work with it?* If not, OCP leaves it to each implementation.
+
+- **Solvers and models.** How a server turns the problem into a formulation, and which solver it runs, is the inside of the server. Formulations have their own standards, such as MPS, MiniZinc or MathOptInterface. Stopping at the problem is what lets a client swap one server for another.
+- **How servers run.** Scaling, pricing, job runners, gateways that front many solvers: a client cannot see them, so OCP does not specify them.
+- **Showing results.** Drawing a route on a map or a roster on a timeline is the client's job. Shared hints about it are [extension](/extensions/overview) territory: optional, specified once.
+
+[Where the lines are](/learn/where-the-lines-are) walks through these cases one by one.
+
+## Where we are
+
+The first release is protocol version `2026-12-31`. With it come three Problem Definitions, each with a reference server built on open-source solvers, a Python SDK, a conformance runner and a preview registry. We test OCP by using it: building servers and clients against it and writing down what gets in the way. The study below reports one such test, with its numbers and its limits.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="What is OCP?" icon="circle-info" href="/">
+    The short introduction
+  </Card>
+  <Card title="Where the lines are" icon="ruler" href="/learn/where-the-lines-are">
+    What OCP specifies, supports and leaves alone
+  </Card>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    Serve a Problem Definition with your own solver
+  </Card>
+  <Card title="Swap the server, keep the numbers" icon="chart-line" href="/blog/swap-and-check-servers">
+    The first study: two servers, one client, planted lies
+  </Card>
+</CardGroup>

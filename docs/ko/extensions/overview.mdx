@@ -1,0 +1,42 @@
+---
+title: "Extension"
+---
+
+Extension은 Core가 정의하지 않는 데이터나 작업을 더합니다. Extension을 쓰면 Core를 바꾸지 않고도 새 기능을 만들고, 시험하고, 바꿀 수 있으며, 유용한 것은 나중에 Core로 옮길 수 있습니다. Core에 대한 conformance는 어떤 Extension도 요구하지 않습니다. 이 절차는 MCP의 [Extension](https://modelcontextprotocol.io/extensions/overview)을 따릅니다.
+
+Extension이 메시지와 binding에 나타나는 방식은 규격에 속합니다. 기본 프로토콜의 [Extension](/ko/specification/draft/basic/extensions)을 참고하십시오. 이 페이지는 Extension을 작성하는 방법, 단계가 올라가는 방법, Core로 옮기는 방법을 다룹니다.
+
+## 공개된 Extension
+
+아직 없습니다. 릴리스 `2026-12-31`과 함께 공개한 Extension은 없으며, Core는 어떤 Extension에도 의존하지 않습니다. Extension을 공개하면 ID와 단계를 여기에 적습니다.
+
+## Extension 작성하기
+
+누구나 승인 없이 자신의 [벤더 접두사](/ko/specification/draft/basic/extensions#식별자)로 Extension을 작성할 수 있습니다. Extension의 문서에는 다음을 적습니다.
+
+1. ID와 버전, 그리고 아래에서 설명하는 단계
+2. 서버가 capability의 `extensions`에서 그 ID 아래에 넣는 내용과, 클라이언트가 요청의 `extensions`에 넣는 내용
+3. Extension을 사용할 때 달라지는 것. 추가하는 필드, 작업, 도구와, 바꾸는 Core 필드가 있다면 그 필드
+4. 생길 수 있는 실패와, 추가하는 오류 코드
+
+각각의 규칙은 기본 프로토콜의 [Extension](/ko/specification/draft/basic/extensions)에 있습니다. Extension을 모르는 클라이언트도 Core만으로 서버를 사용할 수 있어야 합니다.
+
+## 단계
+
+모든 Extension은 세 단계 중 하나에 있으며, Extension의 문서는 반드시 어느 단계인지 밝혀야 합니다(MUST). 또한 Extension으로 남을지, Core로 옮길지, 아직 정하지 않았는지 방향을 밝히는 것을 권장합니다(SHOULD).
+
+| 단계 | 바뀔 수 있는 것 | 이 단계에 이르는 조건 |
+| --- | --- | --- |
+| **Experimental** | 언제든 새 버전에서 무엇이든 | 누구나 시작할 수 있습니다. 승인이 필요하지 않습니다. |
+| **Beta** | 새 선택 사항 필드처럼 가능하면 추가만. 구현을 깨뜨리는 변경은 새 버전으로 내고 Extension의 변경 기록에 남깁니다. | 실제로 사용하는 구현이 하나 이상 있고, 규격 관리자가 승인함 |
+| **Stable** | 공개된 버전에서는 아무것도 바뀌지 않으며, 변경은 새 버전으로만 | 함께 동작하는 두 구현(클라이언트 하나와 서버 하나)과 그에 대한 [conformance](/ko/specification/draft/conformance) 테스트가 있고, 관리자가 승인함 |
+
+더 이상 개발하지 않는 Extension은 보관(archive) 처리합니다. 문서는 계속 볼 수 있으며, ID는 다시 쓰지 않습니다.
+
+## Extension이 있는 곳
+
+OCP 프로젝트가 공개하는 Extension은 OCP GitHub 조직에 `ext-{name}`이라는 자체 저장소를 가지게 됩니다. 저장소 하나에 관련된 Extension 여러 개를 둘 수 있습니다. 저장소 안에서는 Extension 문서가 있는 폴더가 단계를 나타냅니다. `specification/experimental/`, `specification/beta/`, `specification/stable/`입니다. 다른 사람이 만든 Extension은 작성자가 공개한 곳에 있습니다.
+
+## Core로 승격
+
+Extension은 이후 프로토콜 버전에서 Core로 승격될 수 있습니다. stable에 필요한 조건을 갖추고, 관리자가 그 프로토콜 버전에 대해 승인해야 합니다. 식별자는 바뀌지 않으며, 이전 프로토콜 버전의 메시지는 계속 Extension을 사용합니다([Core로 승격](/ko/specification/draft/basic/extensions#core로-승격)).

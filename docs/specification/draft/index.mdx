@@ -1,0 +1,58 @@
+---
+title: "Specification"
+---
+
+The Optimization Context Protocol (OCP) is an open protocol for asking an optimization server to solve a problem and for reading what it returns. A client learns what a server offers, sends a problem with an explicit selection of objectives and constraints, and receives a result that says what was found, how sure the server is, and which software produced it.
+
+The [TypeScript schema](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/schema/draft/core.ts) is the authoritative definition of every message; the [JSON Schema](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/schema/draft/core.schema.json) is generated from it.
+
+Core defines the messages and their meaning, and knows nothing about routes, shifts or inventory; [Problem Definitions](/learn/problem-definitions) define each problem, and servers declare exactly what they support ([Architecture](/specification/draft/architecture)).
+
+## Key details
+
+### Base protocol
+
+- [Message format](/specification/draft/basic), shared by every message: JSON, `protocolVersion` and `kind`, solve IDs and errors
+- [Selection](/specification/draft/basic/selection): the objectives and constraints a request selects, and how a server applies them
+- [Versioning](/specification/draft/basic/versioning): a protocol version, definition versions for problems and extensions, and software versions that are only recorded
+- [Extensions](/specification/draft/basic/extensions) for behavior that this version of Core does not define
+- [Bindings](/specification/draft/basic/bindings) that carry messages in-process, over HTTP or over MCP
+
+### Server operations
+
+- [Get capability](/specification/draft/server/capability): what the server offers
+- [Get input schema](/specification/draft/server/input-schema): which input a selection needs on this server
+- [Validate](/specification/draft/server/validate): whether a request is valid, without solving it
+- [Solve](/specification/draft/server/solve): the result of solving a request, answered directly or through a solve job
+- [Solve jobs](/specification/draft/server/jobs): a solve run in the background and collected later: start it, get it, cancel it
+- [Evaluate](/specification/draft/server/evaluate): metrics and constraint evaluations for a given solution
+
+### Problem Definitions
+
+[Problem Definitions](/specification/draft/problem-definitions): what a Problem Definition contains, the reference Evaluator that fixes its meaning, and the check every definition passes
+
+### Conformance
+
+[Conformance](/specification/draft/conformance): the checks a conformance suite runs, in four layers, and the report it writes
+
+## Requirement keywords
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this specification are to be interpreted as described in BCP 14 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174) when, and only when, they appear in all capitals, as shown here.
+
+## Security considerations
+
+OCP messages carry problem data, which may be confidential, and results that people act on. The rules that bear on security:
+
+- A `Failure` message MUST NOT expose internal secrets or tracebacks ([Errors](/specification/draft/basic#failures)).
+- A receiver MUST NOT download schemas by following URLs in a message ([JSON Schema usage](/specification/draft/basic#json-schema-usage)).
+- A solve ID names one request, solved once; it is not authentication ([Solve IDs](/specification/draft/basic#solve-ids)).
+- An `optimal` or `infeasible` result carries a proof that says whose word it is: the solver's, named in provenance ([Solve](/specification/draft/server/solve#statuses-and-proofs)).
+- A job ID alone MUST NOT be enough to read a solve job wherever the server can tell callers apart ([Access to jobs](/specification/draft/server/jobs#access-to-jobs)).
+- A reference Evaluator is a program from the definition's author. Running one from an author you do not know is running third-party code, so isolate it.
+
+Authentication, isolation between users, quotas and transport security depend on how a server is deployed, and are outside Core. Each server declares its own size limits in its [capability](/specification/draft/server/capability#size-limits), and the [HTTP binding](/specification/draft/basic/bindings/http) sets the status codes it uses.
+
+## Learn more
+
+- [How a client uses an OCP server](/learn/client-exchange) follows one complete exchange, message by message.
+- [Problem Definitions](/problems/overview) define the problems that servers solve.

@@ -1,0 +1,451 @@
+---
+title: "Call an OCP server"
+sidebarTitle: "Call a server"
+description: "Connect to an OCP server, read its capability, solve a problem, follow a solve job and check the result yourself, with the Python SDK."
+---
+
+In this guide you call an OCP server from Python: read what it offers, check and solve the delivery problem from the [architecture overview](/learn/architecture), and confirm the result with your own copy of the [Problem Definition](/learn/problem-definitions)'s Evaluator. Any server for [`routing.vehicles`](/problems/routing-vehicles-0-3) 0.3.0 works; the outputs shown come from the OR-Tools [reference server](https://github.com/optimizationcontextprotocol/servers).
+
+The SDK's client checks every answer for you: that it is valid OCP, of the kind the operation returns, for the solve ID and definition version you sent, with the selection you asked for. It never retries and never follows redirects.
+
+### Prerequisites
+
+- Python 3.12 or later and [uv](https://docs.astral.sh/uv/)
+- A clone of the [specification](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol), as in [Build a server](/develop/build-server#set-up-your-environment)
+- A server to call. To run the reference server over HTTP on port 8101:
+
+  ```bash
+  git clone https://github.com/optimizationcontextprotocol/servers
+  uv run --directory servers/src/routing-vehicles ocp-server-routing-vehicles --http 8101
+  ```
+
+## Set up
+
+```bash
+mkdir routing-client && cd routing-client
+uv init --bare
+uv add "ocp-sdk[mcp]"
+uv run ocp-definition sync ../optimizationcontextprotocol routing.vehicles@0.3.0 definitions/routing.vehicles
+```
+
+The last line copies the Problem Definition package into `definitions/`. You need it only to check results yourself; a client can call a server without it, because the server serves the schemas.
+
+Save the delivery problem as `deliveries.json`: the `input` of the solve request in [How a client uses an OCP server](/learn/client-exchange).
+
+## Connect
+
+A client talks to a server through a transport, one per [binding](/specification/draft/basic/bindings). Everything after this step is the same whichever you use.
+
+<Tabs>
+  <Tab title="HTTP">
+    ```python
+    from ocp_sdk import Client
+    from ocp_sdk.http_binding import HttpTransport
+
+    client = Client(HttpTransport("http://127.0.0.1:8101"))
+    ```
+  </Tab>
+  <Tab title="MCP">
+    The client starts the server as a process and speaks MCP over its standard input and output:
+
+    ```python
+    from ocp_sdk import Client
+    from ocp_sdk.mcp_binding import McpTransport
+
+    command = ["uv", "run", "--directory", "../servers/src/routing-vehicles", "ocp-server-routing-vehicles", "--mcp"]
+    with McpTransport(command) as transport:
+        client = Client(transport)
+        ...
+    ```
+  </Tab>
+  <Tab title="In process">
+    For a server in the same program, such as in tests:
+
+    ```python
+    from ocp_sdk import Client, InProcessTransport
+
+    client = Client(InProcessTransport(server))  # an ocp_sdk.Server
+    ```
+  </Tab>
+</Tabs>
+
+## Read the capability
+
+The capability says what the server offers. Read it before sending anything:
+
+```python
+capability = client.get_capability()
+print(capability["problemDefinition"]["id"], capability["problemDefinition"]["version"])
+print([objective["id"] for objective in capability["objectives"]])
+print([(c["id"], c["supportedHardness"]) for c in capability["constraints"]])
+print(capability["budget"], capability["jobSupport"])
+```
+
+```text
+routing.vehicles 0.3.0
+['minimize_total_distance', 'minimize_total_duration', 'minimize_vehicles_used']
+[('weight_capacity', ['hard', 'soft']), ('volume_capacity', ['hard', 'soft']), ('time_windows', ['hard', 'soft']), ('shifts', ['hard', 'soft']), ('all_visits_assigned', ['hard', 'soft'])]
+{'minTimeLimitMs': 100, 'maxTimeLimitMs': 300000} optional
+```
+
+This server accepts all three of the definition's objectives and every constraint as hard or soft, takes time limits from 100 ms to 5 minutes, and runs solves as jobs if asked. Its `suggestedSelection` is a sensible starting point, and its `limitations` say in plain words what it does not do.
+
+### Ask for another version
+
+A server can serve several versions of a Problem Definition. `problemDefinitions` lists them all, and the rest of the capability describes the first. The reference server also serves 0.2.0, for clients still on it. To use that version, ask for its capability and name the version when you build requests and find your copy:
+
+```python
+older = {"id": "routing.vehicles", "version": "0.2.0"}
+print([d["version"] for d in capability["problemDefinitions"]])
+older_capability = client.get_capability(older)
+print(older_capability["problemDefinition"]["version"])
+```
+
+```text
+['0.3.0', '0.2.0']
+0.2.0
+```
+
+Pass `definition=older` to `Client.solve_request` and to `definition_for` (below), after syncing that version as well (`routing.vehicles@0.2.0`). Both raise `DefinitionNotFound` for a version the server does not list. `solve_request` does not take a different version's suggested selection. Give it the capability for the version you name, or your own selection. [Versioning](/specification/draft/basic/versioning#problem-definition-versions) says which versions a server treats as the same.
+
+## Find out what input a selection needs
+
+Some input is needed only for some selections; a soft `all_visits_assigned`, for example, needs a penalty on every visit. Get input schema tells you exactly which fields the server needs for the selection you have in mind:
+
+```python
+selection = capability["suggestedSelection"]
+needs = client.get_input_schema({
+    "protocolVersion": "2026-12-31",
+    "kind": "GetInputSchemaRequest",
+    "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+    **selection,
+})
+print([field["path"] for field in needs["requiredFields"]])
+```
+
+The answer also carries a JSON Schema for the input, which you can use to check input before sending it. See [Get input schema](/specification/draft/server/input-schema).
+
+## Validate, then solve
+
+`Client.solve_request` builds an explicit request: the capability's Problem Definition, the selection you give or the suggested one, a time limit, and a new random solve ID. Validate checks it without solving:
+
+```python
+import json
+from pathlib import Path
+
+deliveries = json.loads(Path("deliveries.json").read_text())
+
+check = client.validate(Client.solve_request(capability, input=deliveries, kind="ValidateRequest"))
+print(check["valid"], check["issues"])
+
+request = Client.solve_request(capability, input=deliveries, time_limit_ms=2000)
+result = client.solve(request)
+print(result["status"], result["termination"], result["combinedObjective"])
+for route in result["solution"]["routes"]:
+    print(route["vehicle"], [stop["visit"] for stop in route["stops"]])
+```
+
+```text
+True []
+feasible time_limit 69.0
+v1 ['b', 'a']
+v2 ['c', 'd']
+```
+
+The plan keeps every hard constraint, so it is `feasible`; the search ran until its time limit, as a local search does. [Results and solve jobs](/learn/results-and-jobs) explains every field of the result, including `metrics`, `constraints` and `provenance`.
+
+The combined objective, 69.0, is not a distance. This server suggests two objectives with a scale each: the distance in kilometers, 16500 / 1000 = 16.5, plus the travel and service time in minutes, 3150 / 60 = 52.5. The selection says so, in each objective's `parameters`. Compare combined objectives only between results with the same applied selection; to compare plans, read their `metrics`.
+
+To pass your own selection, give it as a dict with `objectives` and `constraints`:
+
+```python
+selection = {
+    "objectives": [{"id": "minimize_total_distance", "weight": 1}],
+    "constraints": [
+        {"id": "weight_capacity", "hardness": "hard"},
+        {"id": "time_windows", "hardness": "soft", "weight": 10},
+        {"id": "all_visits_assigned", "hardness": "hard"},
+    ],
+}
+softer_request = Client.solve_request(capability, input=deliveries, selection=selection)
+```
+
+Only what you select counts. Leave out `all_visits_assigned` and the shortest plan serves no one: zero meters, `feasible`. Leave out `shifts`, as here, and a van may leave before its shift starts. A server never adds a constraint you did not ask for.
+
+## Choose weights, scales, and hard or soft
+
+Three choices in a selection decide what the server looks for. Only you can make them: a server never picks a scale or softens a constraint for you.
+
+**Hard or soft.** Make a constraint hard when a plan that breaks it is of no use, such as a legal rest time. Make it soft when you would rather have a plan that breaks it a little than no plan, and can say what breaking it costs. If every constraint is hard and no plan keeps them all, you get `infeasible`, or `unknown` when the server cannot prove it.
+
+**Scale.** Objectives have different units, so 16500 meters would outweigh 2 vehicles whatever you meant. An objective's `scale` is the amount that counts as one. There are two usual ways to choose it:
+
+- A unit you think in: `1000` turns meters into kilometers. A weight then says what one kilometer is worth.
+- The value in a plan you already have, from [Evaluate](#measure-a-plan-you-already-have) or a short solve. Each objective is then 1 for that plan, and the weights say directly how much each matters.
+
+**Weight.** The combined objective adds weight × value / scale for each objective, and weight × penalty for each soft constraint. The penalty is the violation in the constraint's unit, such as kilograms over the limit, unless the definition gives another; `all_visits_assigned` adds up the `unassignedPenalty` of the visits left out. So a soft weight is a price: at weight 0.1, each kilogram over costs as much as 100 meters with the scale above.
+
+To see the trade, add a fifth delivery that does not fit, 1450 kg for vans that carry 1300 kg together, and make two constraints soft:
+
+```python
+import copy
+
+busy = copy.deepcopy(deliveries)
+busy["visits"].append({"id": "e", "demand": {"weight": 300, "volume": 0.3}, "serviceTime": 300, "unassignedPenalty": 20})
+matrix = busy["matrix"]
+matrix["nodes"].append("e")
+for name, column in {"distances": [2500, 1000, 1500, 3000, 4000], "durations": [250, 100, 150, 300, 400]}.items():
+    for row, value in zip(matrix[name], column):
+        row.append(value)
+    matrix[name].append([*column, 0])
+
+selection = {
+    "objectives": [{"id": "minimize_total_distance", "weight": 1, "parameters": {"scale": 1000}}],
+    "constraints": [
+        {"id": "weight_capacity", "hardness": "soft", "weight": 0.1},
+        {"id": "volume_capacity", "hardness": "hard"},
+        {"id": "time_windows", "hardness": "hard"},
+        {"id": "shifts", "hardness": "hard"},
+        {"id": "all_visits_assigned", "hardness": "soft", "weight": 1},
+    ],
+}
+result = client.solve(Client.solve_request(capability, input=busy, selection=selection, time_limit_ms=1500))
+print(result["status"], result["combinedObjective"])
+for constraint in result["constraints"]:
+    if constraint["violation"]:
+        print(constraint["id"], constraint["violation"], constraint["penalty"])
+```
+
+```text
+feasible 36.5
+all_visits_assigned 1 20
+```
+
+Leaving out `e` costs its penalty of 20, and the route is 16.5 km, so the total is 36.5. Overloading a van by 200 kg would cost 200 × 0.1 = 20 as well, but on a longer route. Change the weight of `weight_capacity`, or make both hard, and the plan changes:
+
+| `weight_capacity` | `all_visits_assigned` | Result |
+| --- | --- | --- |
+| Soft, 0.1 | Soft, 1 | `feasible`, 36.5: `e` is left out |
+| Soft, 0.01 | Soft, 1 | `feasible`, 19.5: every visit is served, one van is 200 kg over |
+| Hard | Hard | `unknown`: no plan keeps both, and this server does not prove that |
+
+Before relying on your weights, solve a few inputs you know well and read `metrics` and each constraint's `violation`, not only the total. When one goal must always come before another, whatever the amounts, use [ranks](/specification/draft/server/solve#ranked-objectives) instead of a very large weight, with a server whose capability lists `lexicographic`.
+
+## Check a result yourself
+
+A result's numbers and status are the server's claims. Your copy of the Problem Definition has the [reference Evaluator](/learn/problem-definitions#the-reference-evaluator), so you can measure the returned plan yourself:
+
+```python
+from ocp_sdk import definition_for
+
+package = definition_for(capability, "definitions")
+report = client.verify(result, package, request)
+print(report.ok)
+for check in report.checks:
+    print(check)
+```
+
+```text
+True
+confirmed: fingerprints.input is the input's digest
+confirmed: problemDefinition.digest is this package's digest
+confirmed: fingerprints.selection is the applied selection's digest
+confirmed: the plan keeps the definition's rules
+confirmed: combinedObjective
+confirmed: metric total_distance
+confirmed: metric total_duration
+confirmed: metric vehicles_used
+confirmed: metric unassigned_visits
+confirmed: metric unassigned_penalty
+confirmed: constraint weight_capacity violation
+confirmed: constraint weight_capacity penalty
+confirmed: constraint time_windows violation
+confirmed: constraint time_windows penalty
+confirmed: constraint shifts violation
+confirmed: constraint shifts penalty
+confirmed: constraint all_visits_assigned violation
+confirmed: constraint all_visits_assigned penalty
+confirmed: every hard constraint holds
+```
+
+`definition_for` finds your copy and raises `DefinitionNotFound` unless its digest is the one the server serves, so you never check against a different version by mistake. Each check is `confirmed`, `contradicted` or `not_checkable`; `report.contradicted` lists any the Evaluator disagrees with. `verify` reads the input from the request and the selection from the result's `appliedSelection`. An `optimal` claim is always in `report.not_checkable`: one plan cannot show that no better plan exists.
+
+### From the command line
+
+The SDK's `ocp-call` does the same in one line: it sends a request, checks the answer, and with `--verify` measures the result with your copy of the definition. Save the whole solve request from [How a client uses an OCP server](/learn/client-exchange) as `solve-request.json`, then:
+
+```bash
+uv run ocp-call --http http://127.0.0.1:8101 solve solve-request.json --verify definitions
+```
+
+It prints the result on standard output and the checks on standard error:
+
+```text
+confirmed: fingerprints.input is the input's digest
+confirmed: problemDefinition.digest is this package's digest
+confirmed: fingerprints.selection is the applied selection's digest
+confirmed: the plan keeps the definition's rules
+confirmed: combinedObjective
+confirmed: metric total_distance
+confirmed: metric total_duration
+confirmed: metric vehicles_used
+confirmed: metric unassigned_visits
+confirmed: metric unassigned_penalty
+confirmed: constraint weight_capacity violation
+confirmed: constraint weight_capacity penalty
+confirmed: constraint time_windows violation
+confirmed: constraint time_windows penalty
+confirmed: constraint shifts violation
+confirmed: constraint shifts penalty
+confirmed: constraint all_visits_assigned violation
+confirmed: constraint all_visits_assigned penalty
+confirmed: every hard constraint holds
+```
+
+It exits 1 on a `Failure` or a contradicted number. It exits 0 when the server answers without a plan, for example because the request was invalid, so a script must also read `status` in the result. `--mcp "COMMAND"` in place of `--http URL` starts the server as a process and speaks MCP; `--input deliveries.json` in place of a request file builds the request from an input, the capability's Problem Definition and its suggested selection.
+
+### Ask a what-if from the command line
+
+Flags change the selection a request carries: the capability's suggested one with `--input`, the request file's otherwise. Each what-if is then one command, with no request file to write. The flags apply in this order:
+
+| Flag | What it does |
+| --- | --- |
+| `--selection FILE` | Use this selection instead: a JSON file with `objectives` and `constraints`, or a result whose `appliedSelection` to reuse |
+| `--without ID` | Leave out this objective or constraint instance |
+| `--objective ID=WEIGHT` | Select this objective with this weight, or change its weight |
+| `--constraint ID=hard` or `ID=soft:WEIGHT` | Select this constraint hard, or soft with this weight, or change it |
+| `--param ID NAME=VALUE` | Set a parameter of a selected objective or constraint; `VALUE` is read as JSON when it parses |
+
+Every flag but `--selection` may repeat. To see what the time windows cost, solve once with them and once without:
+
+```bash
+uv run ocp-call --http http://127.0.0.1:8101 solve --input deliveries.json --verify definitions > with.json
+uv run ocp-call --http http://127.0.0.1:8101 solve --input deliveries.json --without time_windows --verify definitions > without.json
+```
+
+The second command says on standard error what it changed, before the checks:
+
+```text
+→ http://127.0.0.1:8101: the server serves routing.vehicles@0.3.0 (sha256 8234e064bea4); the request is for it
+→ selection: without time_windows
+```
+
+Compare `combinedObjective` in the two results. Here both are 69: on this input the time windows cost nothing. Leaving a limit out measures only what that limit costs if the selection still says what a useful plan must do: drop the one constraint that forces service, with an objective that only counts cost, and the cheapest plan serves no one, as [above](#validate-then-solve). Check the plan before you read the number.
+
+`--param minimize_total_distance scale=1` changes one parameter, and `ocp-call evaluate --input deliveries.json --solution with.json` measures a plan you already have under a selection the same flags change.
+
+## Measure a plan you already have
+
+Evaluate measures a plan without solving: a plan made by hand, from another server, or from yesterday. This one puts three deliveries on van `v1`:
+
+```python
+plan = {
+    "routes": [
+        {"vehicle": "v1", "departure": "2030-01-15T08:45:00Z", "stops": [
+            {"visit": "a", "start": "2030-01-15T09:00:00Z"},
+            {"visit": "b", "start": "2030-01-15T09:07:30Z"},
+            {"visit": "d", "start": "2030-01-15T09:18:20Z"},
+        ]},
+        {"vehicle": "v2", "departure": "2030-01-15T08:50:00Z", "stops": [
+            {"visit": "c", "start": "2030-01-15T09:00:00Z"},
+        ]},
+    ]
+}
+answer = client.evaluate({
+    "protocolVersion": "2026-12-31",
+    "kind": "EvaluateRequest",
+    "solveId": "hand-made-plan-1",
+    "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+    "input": deliveries,
+    **capability["suggestedSelection"],
+    "solution": plan,
+})
+print(answer["valid"], answer["combinedObjective"])
+for constraint in answer["constraints"]:
+    if constraint["violation"]:
+        print(constraint["id"], constraint["violation"], constraint["locations"])
+```
+
+```text
+True 93.33333333333333
+weight_capacity 150 [{'path': '/solution/routes/0', 'amount': 150}]
+```
+
+The plan is valid but overloads `v1` by 150 kg, and the location points at its route. See [Evaluate](/specification/draft/server/evaluate).
+
+## Run a long solve as a job
+
+When the capability's `jobSupport` is `optional` or `required`, start the solve as a job and look it up until it is done:
+
+```python
+import time
+
+job = client.start_solve_job(request)
+while job["state"] != "done":
+    time.sleep(0.5)
+    job = client.get_solve_job(job["jobId"])
+result = job["outcome"]  # the SolveResult or Failure a direct answer would have been
+```
+
+A request the server cannot solve as asked, such as one that selects something it does not offer, comes back at once as a `SolveResult` with termination `invalid_request`. It has no `state`, so check `job["kind"]` first if your requests vary.
+
+`client.cancel_solve_job(job["jobId"])` asks the server to stop; the job then ends `done` with termination `cancelled`. If the answer to `start_solve_job` is lost, sending the same request again returns the same job. See [Solve jobs](/learn/results-and-jobs#solve-jobs).
+
+## Handle failures
+
+A call the server cannot answer raises `OcpFailure`, with the `Failure` message attached. A request for a version the server does not serve is one:
+
+```python
+from ocp_sdk import OcpFailure
+
+request = Client.solve_request(capability, input=deliveries)
+request["problemDefinition"] = {"id": "routing.vehicles", "version": "0.4.0"}
+try:
+    client.solve(request)
+except OcpFailure as failure:
+    print(failure.message["error"]["code"], failure.message["error"]["message"])
+```
+
+```text
+VERSION_MISMATCH This server implements routing.vehicles 0.3.0, routing.vehicles 0.2.0 only
+```
+
+`OcpFailure` is an answer from the server. When no answer arrives, the transport's own exception reaches you instead, such as `ConnectionRefusedError` when nothing listens at the address, or `TimeoutError` when the server does not answer in time.
+
+A request the server can read but not solve as asked is not a failure. A time limit outside the server's budget, for example, comes back as a result with `termination: "invalid_request"` and an `UNSUPPORTED_SELECTION` issue at `/budget/timeLimitMs`.
+
+The SDK's clients do not follow redirects or retry on their own: whether a call is safe to repeat is your application's decision. The HTTP client reads a response only up to the server's declared `maxResponseBytes` (1 MiB, the specification's floor, before it has read the capability), whatever Content-Length says. A request over the server's declared `maxRequestBytes` is not sent: it raises `RequestTooLarge`, an `OcpFailure` with `LIMIT_EXCEEDED` that names the limit.
+
+Every answer is checked against the request it answers: it keeps the request's solve ID and Problem Definition version, and its applied selection is the one sent. An answer that breaks one of the client's checks, such as a result for another solve ID, raises `ResponseMismatch`. A request with problems in its input or selection is not a failure: it comes back as a result with `termination: "invalid_request"` and `issues`.
+
+## Compare servers
+
+Two servers for the same definition version can be compared on the same numbers. `common_time_limit(capabilities, wanted_ms)` picks a time limit inside every server's budget, and `selection_not_offered(capability, selection)` lists what a server does not offer of a selection. The time limit bounds each server's search, not the whole call, so time calls with your own clock when you compare.
+
+## Without an SDK
+
+Every operation is plain JSON over the HTTP binding, so any language can call a server:
+
+```bash
+curl http://127.0.0.1:8101/v1/capability
+curl -X POST http://127.0.0.1:8101/v1/solve -H 'Content-Type: application/json' --data-binary @request.json
+```
+
+where `request.json` is a full `SolveRequest`, such as the one in [the architecture overview](/learn/architecture#one-exchange-step-by-step). The [HTTP binding](/specification/draft/basic/bindings/http) lists every path.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Results and solve jobs" icon="clipboard-check" href="/learn/results-and-jobs">
+    Every field of a result explained
+  </Card>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    The other side of the exchange
+  </Card>
+  <Card title="How a client uses an OCP server" icon="route" href="/learn/client-exchange">
+    The same exchange, every message as sent
+  </Card>
+  <Card title="Specification: capability" icon="book" href="/specification/draft/server/capability">
+    Everything a capability declares
+  </Card>
+</CardGroup>

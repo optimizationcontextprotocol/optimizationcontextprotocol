@@ -1,0 +1,46 @@
+---
+title: "Problem Definitions"
+---
+
+A [Problem Definition](/learn/problem-definitions) says what one class of optimization problems means: its input and solution, the rules a solution keeps, the objectives and constraints a client can select, and a [reference Evaluator](/learn/problem-definitions#the-reference-evaluator) that computes every number. Servers that solve the same definition version read a request the same way and mean the same things by their results.
+
+What a definition must contain, and how it is named, versioned, served and checked, is part of the specification: see [Problem Definitions](/specification/draft/problem-definitions). This tab lists the definitions published with this specification, shows each one with worked cases, and gives guidance for writing new ones.
+
+## Published Problem Definitions
+
+Core depends on none of these. A definition with a package has its `definition.json`, reference Evaluator and cases published, and a server can serve its digest.
+
+These are base definitions: one per shape of plan and meaning of its numbers, written by the protocol's maintainers with the servers that implement them. Their 0.3.0 versions mean what 0.2.0 means but are [assembled](/specification/draft/problem-definitions#bases-parts-and-locks) from a base and one part per constraint and per objective, pinned by a lock, and let a client rank its objectives; each page lists what changed. Their 0.1 versions are listed under Earlier versions.
+
+| Problem Definition | Problem | Package |
+| --- | --- | --- |
+| [`routing.vehicles` 0.3.0](/problems/routing-vehicles-0-3) | Vehicle routing with capacities, time windows, shifts, preassigned visits, required skills and visits left unassigned | Yes |
+| [`scheduling.shifts` 0.3.0](/problems/scheduling-shifts-0-3) | Assigning employees to shifts over a horizon, with coverage, rest rules and requests | Yes |
+| [`inventory.replenishment` 0.3.0](/problems/inventory-replenishment-0-3) | Daily order quantities for products with lead times, shelf life and a service level | Yes |
+
+## Where definitions live
+
+A definition published with this specification has a plain ID, such as `routing.vehicles`, and its package lives in the specification's repository under `problems/{id}/{version}/`. Anyone can publish a definition elsewhere under their own [vendor prefix](/specification/draft/problem-definitions#problem-definitions-and-instances), such as `com.example/crew-rostering`; it needs no registry to be used, because a server serves its schemas and digest in its capability.
+
+A definition is published here once it has a complete package that passes the [definition check](/specification/draft/problem-definitions#the-definition-check). A definition written from one server is usually better kept under that server's vendor prefix until a second server can solve it without copying the first; see [the portability test](/develop/create-a-definition#the-portability-test).
+
+## Writing one
+
+[Create a Problem Definition](/develop/create-a-definition) follows one definition, `com.example/bin-packing`, from the first decision to a client checking a server's answer: whether to use a base definition, add a part to one or write your own base, parts and lock; the conventions that make a definition easy to use and to check, such as absent and empty values, units and several objectives; the modules the reference Evaluator is assembled from, and the cases; sealing, assembling and the definition check; publishing, serving and calling it. The [`routing.vehicles`](/problems/routing-vehicles-0-3) package is a complete base definition.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Problem Definitions and Evaluators" icon="scale-balanced" href="/learn/problem-definitions">
+    What a definition fixes, in plain words
+  </Card>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    Serve routing.vehicles with the Python SDK
+  </Card>
+  <Card title="Call a server" icon="laptop-code" href="/develop/call-a-server">
+    Solve a problem and check the result with the Evaluator
+  </Card>
+  <Card title="Create a Problem Definition" icon="file-code" href="/develop/create-a-definition">
+    Define, check, publish, serve and call your own problem
+  </Card>
+</CardGroup>

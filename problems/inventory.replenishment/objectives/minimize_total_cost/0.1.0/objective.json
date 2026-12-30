@@ -1,0 +1,52 @@
+{
+  "kind": "ObjectivePackage",
+  "id": "minimize_total_cost",
+  "version": "0.1.0",
+  "base": {
+    "id": "inventory.replenishment",
+    "version": "^0.3.0"
+  },
+  "metric": "total_cost",
+  "direction": "minimize",
+  "parametersSchema": {
+    "type": "object",
+    "properties": {
+      "scale": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "default": 1
+      }
+    },
+    "additionalProperties": false
+  },
+  "parameterFields": [
+    {
+      "name": "scale",
+      "unit": {
+        "fromInput": "/currency"
+      },
+      "whenAbsent": null,
+      "description": "The objective's value is divided by it in the combined objective, so that objectives in different units trade off on chosen terms; for example the total cost of a plan the client has."
+    }
+  ],
+  "input": {
+    "fields": [],
+    "vendorData": [],
+    "requires": [],
+    "requiresWhenSoft": []
+  },
+  "inputFields": [],
+  "issueCodes": [],
+  "metrics": [],
+  "module": null,
+  "cases": [
+    {
+      "path": "cases/feasible-plan-minimize-total-cost.json",
+      "digest": {
+        "sha256": "0df36327a23ba324677dd2fd853da8a99868f5641bf76159156a66343167e00c"
+      },
+      "layer": "problem_definition_evaluation"
+    }
+  ],
+  "extensions": {}
+}

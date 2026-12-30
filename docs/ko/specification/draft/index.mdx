@@ -1,0 +1,58 @@
+---
+title: "규격"
+---
+
+Optimization Context Protocol(OCP)은 최적화 서버에 문제를 풀어 달라고 요청하고 서버가 반환한 답을 읽기 위한 개방형 프로토콜입니다. 클라이언트는 서버가 무엇을 제공하는지 확인하고, objective와 constraint를 명시적으로 고른 selection과 함께 문제를 보냅니다. 돌아온 결과에는 무엇을 찾았는지, 서버가 얼마나 확신하는지, 어떤 소프트웨어가 결과를 만들었는지가 담겨 있습니다.
+
+모든 메시지의 정본은 [TypeScript 스키마](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/schema/draft/core.ts)이며, [JSON Schema](https://github.com/optimizationcontextprotocol/optimizationcontextprotocol/blob/main/schema/draft/core.schema.json)는 여기서 생성합니다.
+
+Core는 메시지와 그 의미를 정의하며, 경로, 근무, 재고에 대해서는 알지 못합니다. 문제는 각각의 [Problem Definition](/ko/learn/problem-definitions)이 정의하고, 서버는 무엇을 지원하는지 정확히 선언합니다([아키텍처](/ko/specification/draft/architecture)).
+
+## 주요 구성
+
+### 기본 프로토콜
+
+- 모든 메시지에 공통인 [메시지 형식](/ko/specification/draft/basic): JSON, `protocolVersion`과 `kind`, solve ID, 오류
+- [Selection](/ko/specification/draft/basic/selection): 요청이 고르는 objective와 constraint, 그리고 서버가 이를 적용하는 방법
+- [버전 관리](/ko/specification/draft/basic/versioning): 프로토콜 버전, 문제와 Extension의 정의 버전, 기록만 하는 소프트웨어 버전
+- 이 버전의 Core가 정의하지 않는 동작을 위한 [Extension](/ko/specification/draft/basic/extensions)
+- 메시지를 프로세스 안에서, HTTP로, MCP로 전달하는 [binding](/ko/specification/draft/basic/bindings)
+
+### 서버 작업
+
+- [Get capability](/ko/specification/draft/server/capability): 서버가 제공하는 것
+- [Get input schema](/ko/specification/draft/server/input-schema): 이 서버에서 어떤 selection에 필요한 입력
+- [Validate](/ko/specification/draft/server/validate): 문제를 풀지 않고 요청이 유효한지 확인
+- [Solve](/ko/specification/draft/server/solve): 요청을 푼 결과. 바로 응답하거나 solve job으로 응답합니다.
+- [Solve job](/ko/specification/draft/server/jobs): 백그라운드에서 실행하고 나중에 결과를 받는 solve. 시작하고, 조회하고, 취소합니다.
+- [Evaluate](/ko/specification/draft/server/evaluate): 주어진 solution의 metric과 constraint 평가
+
+### Problem Definition
+
+[Problem Definition](/ko/specification/draft/problem-definitions): Problem Definition에 담기는 것, 그 의미를 정하는 참조 Evaluator, 모든 Problem Definition이 통과하는 검사
+
+### Conformance
+
+[Conformance](/ko/specification/draft/conformance): conformance suite가 네 계층으로 나누어 실행하는 검사와 작성하는 보고서
+
+## 요구 수준 키워드
+
+이 규격의 키워드 "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", "OPTIONAL"은 여기 보인 것처럼 모두 대문자로 쓴 경우에만 BCP 14 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)에 따라 해석합니다. 한국어 문서에서는 문장 뒤에 함께 적은 영어 키워드가 요구 수준의 기준입니다. 예: 반드시 ~해야 합니다(MUST), ~해서는 안 됩니다(MUST NOT), ~하는 것을 권장합니다(SHOULD), ~하지 않는 것을 권장합니다(SHOULD NOT), ~할 수 있습니다(MAY).
+
+## 보안 고려 사항
+
+OCP 메시지는 기밀일 수 있는 문제 데이터와, 사람이 근거로 삼아 행동하는 결과를 담습니다. 보안과 관련된 규칙은 다음과 같습니다.
+
+- `Failure` 메시지는 내부 비밀 정보나 traceback을 노출해서는 안 됩니다(MUST NOT). ([실패](/ko/specification/draft/basic#실패))
+- 수신자는 메시지 안의 URL을 따라 스키마를 내려받아서는 안 됩니다(MUST NOT). ([JSON Schema 사용](/ko/specification/draft/basic#json-schema-사용))
+- solve ID는 한 번 푸는 요청 하나를 가리킬 뿐, 인증 수단이 아닙니다. ([Solve ID](/ko/specification/draft/basic#solve-id))
+- `optimal`이나 `infeasible` 결과에는 누구의 판단인지 밝히는 proof가 따릅니다. 판단의 주체는 provenance에 이름이 적힌 solver입니다. ([Solve](/ko/specification/draft/server/solve#상태와-proof))
+- 서버가 호출자를 구분할 수 있는 곳에서는 job ID만으로 solve job을 읽을 수 있어서는 안 됩니다(MUST NOT). ([job 접근](/ko/specification/draft/server/jobs#job-접근))
+- 참조 Evaluator는 definition 작성자가 만든 프로그램입니다. 모르는 작성자의 Evaluator를 실행하는 것은 제3자의 코드를 실행하는 것이므로 격리된 환경에서 실행하십시오.
+
+인증, 사용자 간 격리, 할당량, 전송 보안은 서버를 배포하는 방식에 따라 달라지며 Core의 범위 밖입니다. 서버는 저마다의 크기 제한을 [capability](/ko/specification/draft/server/capability#크기-제한)에 선언하고, 사용하는 상태 코드는 [HTTP binding](/ko/specification/draft/basic/bindings/http)이 정합니다.
+
+## 더 알아보기
+
+- [클라이언트가 OCP 서버를 사용하는 방법](/ko/learn/client-exchange)은 전체 과정 하나를 메시지 단위로 따라갑니다.
+- [Problem Definition](/ko/problems/overview)은 서버가 푸는 문제를 정의합니다.

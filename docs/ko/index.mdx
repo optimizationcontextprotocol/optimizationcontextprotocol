@@ -1,0 +1,72 @@
+---
+title: "Optimization Context Protocol(OCP)란 무엇인가요?"
+sidebarTitle: "OCP란?"
+description: "최적화 서버에 문제를 풀어 달라고 요청하고, 돌려받은 결과를 읽고 검증하는 개방형 프로토콜입니다."
+---
+
+Optimization Context Protocol(OCP)은 최적화 서버에 문제를 풀어 달라고 요청하고 그 결과를 읽기 위한 개방형 프로토콜입니다. 클라이언트는 먼저 서버가 무엇을 지원하는지 확인합니다. 그다음 어떤 objective와 constraint를 쓸지 명시해 문제를 보냅니다. 서버가 돌려주는 계획에는 무엇을 찾았는지, 그 답을 얼마나 확신하는지, 어떤 소프트웨어가 만들었는지가 함께 담깁니다.
+
+지금은 최적화 서비스마다 쓰는 말이 다릅니다. 같은 시간 창도 어떤 경로 최적화 서비스는 반드시 지켜야 하는 조건으로, 다른 서비스는 되도록 지키면 좋은 조건으로 다룹니다. "optimal"도 어떤 서비스는 제한 시간 안에 찾은 가장 좋은 계획에 붙이고, 다른 서비스는 가장 좋다고 증명한 계획에만 붙입니다. OCP는 이런 의미를 버전이 붙은 공용 [**Problem Definition**](/ko/learn/problem-definitions)으로 고정합니다. Problem Definition마다 [**참조 Evaluator**](/ko/learn/problem-definitions#참조-evaluator)가 있습니다. 서버가 보고하는 수치를 모두 계산하는 작은 프로그램입니다. 그래서 같은 Problem Definition을 푸는 서버는 요청을 모두 같은 뜻으로 읽고, 서버가 낸 답은 누구나 다시 계산해 확인할 수 있습니다.
+
+## OCP로 무엇을 할 수 있나요?
+
+- AI 어시스턴트가 경로 최적화 서버를 호출해 내일 배송 계획을 세우고, 어느 시간 창을 지키고 어느 시간 창을 어겼는지 사용자에게 알려 줄 수 있습니다.
+- 계획 도구가 같은 문제를 두 solver에 보내고, 두 계획을 같은 기준의 수치로 비교할 수 있습니다.
+- 팀이 일정 계획 엔진을 다른 엔진으로 바꿔도 요청의 의미는 그대로 둘 수 있습니다.
+- 계획 담당자가 손으로 짠 계획을 solver와 같은 규칙으로 검사할 수 있습니다.
+
+## 전체 구조
+
+```mermaid
+flowchart LR
+    App[애플리케이션] --> Client[클라이언트]
+    Client -- "capability, validate, solve, evaluate" --> Server[OCP 서버]
+    Server --> Solver[Solver]
+    Definition[(Problem Definition)] -. "모든 수치의 의미를 고정" .-> Client
+    Definition -.-> Server
+```
+
+- **프로토콜**(Core)은 클라이언트와 서버가 주고받는 메시지를 정합니다. 차량이나 근무 같은 개념은 다루지 않습니다.
+- **Problem Definition**은 한 종류의 문제를 정합니다. 예를 들어 [`routing.vehicles`](/ko/problems/routing-vehicles-0-3)는 입력과 solution의 형식, 클라이언트가 고를 수 있는 objective와 constraint, 그리고 참조 Evaluator를 담고 있습니다. 여기에 공개된 것을 써도 되고, [직접 작성](/ko/develop/create-a-definition)solution도 됩니다.
+- **서버**는 원하는 solver로 Problem Definition을 풀고, 무엇을 지원하는지 정확히 밝힙니다.
+- **binding**은 메시지를 실어 나릅니다. HTTP를 쓸 수도 있고, AI 애플리케이션이라면 MCP를, 같은 프로세스 안이라면 함수 호출을 쓸 수도 있습니다.
+
+## 만들어 보기
+
+<CardGroup cols={2}>
+  <Card title="서버 만들기" icon="server" href="/ko/develop/build-server">
+    Python SDK와 직접 고른 solver로 Problem Definition을 제공합니다
+  </Card>
+  <Card title="서버 호출하기" icon="laptop-code" href="/ko/develop/call-a-server">
+    capability를 읽고, 문제를 풀고, 결과를 직접 검증합니다
+  </Card>
+  <Card title="Conformance 확인하기" icon="list-check" href="/ko/develop/conformance">
+    conformance runner로 서버를 검사합니다
+  </Card>
+  <Card title="Problem Definition 만들기" icon="file-code" href="/ko/develop/create-a-definition">
+    새 문제를 Evaluator, case와 함께 패키지로 만듭니다
+  </Card>
+</CardGroup>
+
+## 더 알아보기
+
+<CardGroup cols={2}>
+  <Card title="현재 상태와 알려진 한계" icon="traffic-light" href="/ko/learn/status">
+    확정된 것, 바뀔 수 있는 것, 아직 되지 않는 것
+  </Card>
+  <Card title="용어집" icon="book-open" href="/ko/learn/glossary">
+    모든 용어를 한두 문장으로 설명
+  </Card>
+  <Card title="아키텍처 개요" icon="sitemap" href="/ko/learn/architecture">
+    OCP를 이루는 구성 요소와 요청이 처리되는 흐름
+  </Card>
+  <Card title="Problem Definition과 Evaluator" icon="scale-balanced" href="/ko/learn/problem-definitions">
+    모든 수치가 참조 Evaluator를 기준으로 하는 이유
+  </Card>
+  <Card title="결과와 solve job" icon="clipboard-check" href="/ko/learn/results-and-jobs">
+    상태, proof, 측정값, 오래 걸리는 solve
+  </Card>
+  <Card title="규격" icon="book" href="/ko/specification/draft">
+    모든 메시지와 작업에 적용되는 규범 규칙
+  </Card>
+</CardGroup>

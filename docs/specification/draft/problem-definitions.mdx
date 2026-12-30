@@ -1,0 +1,572 @@
+---
+title: "Problem Definitions"
+---
+
+A [Problem Definition](/learn/problem-definitions) says what one class of problems means: what its input and solution are, which rules a solution must keep, which numbers measure it, and how each number is computed. Servers that solve the same Problem Definition version read a request the same way and mean the same things by their results, so a client can compare them and move between them.
+
+This page gives the rules every definition follows: what it must contain, how it is built from a base and parts, and how it is packaged, versioned, served and checked. [Problem Definitions and Evaluators](/learn/problem-definitions) explains the ideas with a worked example, [Create a Problem Definition](/develop/create-a-definition) walks through writing one, and the [Problem Definitions](/problems/overview) tab lists the published ones.
+
+## Problem Definitions and instances
+
+A Problem Definition defines a class of optimization problems, which operations research calls a problem: capacitated vehicle routing with an explicit distance matrix, or reorder points for a set of products. One dataset of it is an instance, which a request carries as its `input`. A message names the definition with `problemDefinition {id, version}`.
+
+- **IDs.** A Problem Definition published with this specification has a plain ID, such as `routing.vehicles`. Any other has a vendor-prefixed ID, `{vendor-prefix}/{name}`, with a reversed domain name as the prefix, in the one [identifier](/specification/draft/basic/extensions#identifier) form every vendor-prefixed ID in OCP has. A vendor-prefixed definition needs no registry to be used.
+- **Versions** are matched as [Versioning](/specification/draft/basic/versioning) says.
+
+A client sends data, not a model: it picks from the objectives and constraints the definition offers. How a server turns the problem into a solver's model is its own business.
+
+## What a definition contains
+
+A Problem Definition is published as a [package](#packages): a `ProblemDefinition` document, `definition.json`, and the files it names. A definition is written as a base and one part per constraint and per objective, pinned by a lock, and its package is assembled from them (see [Bases, parts and locks](#bases-parts-and-locks)). Every new version MUST be built this way, even one with a single objective and no constraint, which is a base and one objective part. The versions published whole, as one package without a lock, before the first release stay valid and are served as they were published ([Versions published whole](#versions-published-whole)); clients and servers read the package the same way, and tell the two apart by its lock. The [schema reference](/specification/draft/schema#problemdefinition) gives the document's exact form. It holds input and solution schemas (JSON Schema 2020-12, see [JSON Schema usage](/specification/draft/basic#json-schema-usage)), a declaration for each term below, the issue codes it adds to [Core's](/specification/draft/basic#issues), its open enums (see [Open enums](/specification/draft/server/capability#open-enums)), its combined objective, its agreement tolerances, a reference Evaluator and cases. A solution holds the decisions, including any the server makes about time, such as arrival times.
+
+**The reference Evaluator is the definition.** The prose explains the Evaluator and MUST NOT contradict it. Everything a definition states MUST be checkable: by its schemas, by its Evaluator, or by a case. The Evaluator reads an input, a [selection](/specification/draft/basic/selection) and a solution, never how the solution was found.
+
+Every number a result depends on MUST come from the input, from the definition, or be returned with the result. A definition MUST NOT let a server fill in data of its own that changes a number. Where a server may fetch data, such as distances from a road network, the definition puts that data in the input: a client may send it, and a server that fetches it returns the fields it added, so that an evaluation can use them.
+
+## The role of each term
+
+Each term in a definition plays one role, and its role decides what the definition MUST declare about it:
+
+- **Input field:** data about the world. Its type (in the input schema), its unit, whether it is required or optional, which selections require it, and what absence and emptiness mean (see [Absent and empty values](#absent-and-empty-values)).
+- **Solution field:** a decision. Its type (in the solution schema) and its unit.
+- **Rule:** what makes output a solution, or what an input field means. Its kind, its meaning and the fields that bring it (see [Rules](#rules)).
+- **Metric:** a number computed from an input and a solution. Its unit and its parameters (see [Metrics](#metrics)).
+- **Objective:** a metric a server minimizes or maximizes. The metric, its direction and its parameters, such as a scale.
+- **Constraint:** a condition a solution can satisfy. Hard: every feasible solution satisfies it. Soft: its penalty is part of what is minimized. Its violation's unit, the input it needs, its parameters, its locations, its penalty when soft, its satisfaction threshold and its agreement tolerance (see [Constraints](#constraints)).
+- **Open enum value:** one of the known values of an open field. Its meaning, and the input it needs.
+
+A goal that is never met, such as "serve these visits as early as possible", is an objective, not a constraint. A number a server only computes is a metric. A choice that changes the numbers a solution is measured by, or what a plan aims for, belongs to the definition, as input or as an objective or constraint; a choice that changes only how a server searches is a [solve parameter](/specification/draft/server/capability#solve-parameters).
+
+## Rules
+
+Nothing is in force unless the client selects it, with two exceptions that the definition lists in `rules`:
+
+- **Validity rules** (`kind: "validity"`) say what makes output a solution of this problem at all, such as each visit served at most once. Where the solution schema's shape can carry a rule, it does; the rest the definition lists.
+- **Input data rules** (`kind: "input_data"`) are what an input field means, in force when the client sends that field, such as a visit preassigned to a vehicle. The field has no use besides the rule. `fields` lists the fields that bring it. A rule on a field with a default is in force either way, so it is a validity rule, and its `fields` name the field it reads.
+
+Anything a reasonable client might want off is a selectable constraint instead. A solution that breaks a rule is not a solution of the problem: an evaluation answers it with `valid: false` and issues whose `rule` names the rule, and a server does not return it from a solve: when its solver proposes one, the solve fails with `EXECUTION_ERROR`. Validity is judged on the solution as returned. Moving a rule between the rules and the selectable constraints changes what the problem means (see [Changing a definition](#changing-a-definition)).
+
+## Objectives, metrics and the combined objective
+
+### Metrics
+
+A metric's formula depends only on the input, the solution and the metric's own parameters; it never changes because another objective or constraint is selected. A variant that every server of the problem could use is a parameter of the metric, shown in the result, or a metric of its own; a variant one server finds useful is that server's own metric, under its prefix. A result with a solution reports every metric the definition defines.
+
+### Combined objective
+
+The combined objective is the one value a server minimizes. The Evaluator computes it from the selected objectives and soft constraint instances, in one of Core's two forms, which the client chooses with its [selection](/specification/draft/basic/selection#selected-objectives-and-constraints):
+
+- **`weighted_sum`**, for a selection without ranks: the sum over selected objectives of weight × value, negated for an objective that is maximized and divided by the objective's `scale` parameter when it has one, plus the sum over soft instances of weight × penalty. Each term is computed in IEEE 754 double arithmetic, and the sum exactly, rounded once to a double, so the order of the selection does not change it.
+- **`lexicographic`**, for a selection that gives its objectives and soft instances ranks: a list with one item per rank used, item i for the i-th distinct rank in increasing order, compared item by item (`value: "ordered_list"`). Each item is the sum of its rank's terms, each objective's value first put in a bucket of its resolution. [Ranked objectives](/specification/draft/server/solve#ranked-objectives) gives the arithmetic, one rounding rule, with an example.
+
+**A selected objective without a value.** When a selected objective's metric has no value for a solution, its `value` null with a `reason` ([Responses by situation](#responses-by-situation)), the combined objective is null in either form: nothing stands in for the missing value, neither 0 nor a guess. A result whose combined objective is null is never `optimal` ([Statuses and proofs](/specification/draft/server/solve#statuses-and-proofs)).
+
+Every definition assembled from a lock offers both forms: its base describes each in its own terms, with its agreement tolerance, in `combinedObjectiveForms`, and `definition.json` repeats them, with `combinedObjective` the weighted sum. A server lists the forms it computes in its capability ([Combined objective forms](/specification/draft/server/capability#combined-objective-forms)).
+
+A [version published whole](#versions-published-whole) offers one form, which `combinedObjective.form` names: `weighted_sum`, or `defined`, its own form, which its Evaluator implements and `description` states. A lock MAY add a vendor's form, under the vendor's prefix, only through a required [extension](/specification/draft/basic/extensions#extensions-in-definitions) in the lock's `extensions` that defines the form and how a request selects it; a tool that does not know the extension refuses the lock.
+
+A server never applies a scale or a normalization the client did not send. A definition that requires scales with several objectives says so, so that a server's selection schema enforces it; one that only recommends them has servers list them in their recommended fields, with their default.
+
+### Proofs
+
+An `optimal` or `infeasible` result carries a [proof](/specification/draft/server/solve#statuses-and-proofs): the report of the solver named in the result's provenance, or a certificate of a kind the server's capability lists in `certificateKinds`, such as a conflict set, or a vendor's kind that an extension the capability declares defines. The kind says what must hold, so any complete method can check a certificate; it also names the checker the server used, by ID, version and digest. A solver's report of optimality is about the definition only when the solver minimizes exactly the definition's combined objective.
+
+## Constraints
+
+For each constraint the definition gives:
+
+- **The violation:** how much a solution breaks it, in the constraint's unit, computed by the Evaluator. A violation at or below the constraint's satisfaction threshold, `satisfiedWithin`, counts as satisfied; it is 0 unless the data are decimal and the definition allows a small excess.
+- **Its locations:** what one place where it is broken is. The Evaluator reports each place where the amount is above zero, with that amount; `satisfiedWithin` applies to the violation as a whole, and the order of locations carries no meaning. A place missing from the solution points at its item in the input; where a pointer cannot say where within an item, the location adds a `detail` in the form of the constraint's `locationDetailSchema`. A rule that counts places rather than amounts is a constraint or objective of its own.
+- **Its penalty, when soft:** what a soft instance's weight multiplies: the violation, unless the definition gives another formula.
+- **Its parameters:** a schema with their defaults, and for each a unit and, when absence means something a schema default cannot say, what it means. What an instance applies to is one of its parameters when the definition offers it.
+
+
+## Units
+
+A unit is written in one of three ways:
+
+- **A code:** a case-sensitive [UCUM](https://ucum.org/ucum) code, such as `m`, `kg`, `h`, or `1` for a count, a ratio or a coefficient; or, for money, an [ISO 4217](https://www.iso.org/iso-4217-currency-codes.html) currency code, such as `KRW`.
+- **A unit the input states:** `{"fromInput": "/currency"}`, a JSON Pointer to the input field that holds the code.
+- **A money rate:** `{"currency": "KRW", "per": "d"}`, a currency and a UCUM unit kept apart. The currency may itself be a unit the input states.
+
+Where the world has a unit, the definition fixes it and the client converts. A pure coefficient has unit `1`, and the definition says what it weighs. UCUM's year, `a`, is 365.25 days, so a definition that means 365 days states its rates per day.
+
+## Tolerances
+
+A server's numbers MUST agree with the reference Evaluator's within the agreement tolerance: within `absolute`, or within `relative` of the larger of the two. `tolerance` gives the definition's default, and a metric, a constraint or the combined objective MAY give its own. A count is exact. Every number is computed from the solution as returned.
+
+## Absent and empty values
+
+For each optional input field and parameter, the definition states what absence means, and for each list or object what an empty value means, and a case pins each one. Within one definition these SHOULD agree: an empty list of items means none, and an empty filter, one with no conditions, matches everything.
+
+## Core data types
+
+Core defines one data type for definitions to reuse, [`TimeWindow`](/specification/draft/schema#timewindow). A definition refers to it by its `$id` in the Core schema. Other shared types are added once two definitions actually share them.
+
+## Vendor data
+
+Every object in a definition's input has a vendor data slot: an optional `vendorData` field, an object whose keys are vendor-prefixed, `{vendor-prefix}/{name}` ([`VendorData`](/specification/draft/schema#vendordata)). It is where a server's own objectives and constraints find data the definition does not have, so that a server never has to fork the definition, as OCPP's `customData` and FHIR's extensions do.
+
+- **Every object has it.** Each object schema in the input schema that declares `properties` has `vendorData` among them, as a `$ref` to Core's `VendorData` by its `$id`. The build tools add it, and the [definition check](#the-definition-check) refuses an input schema without it.
+- **It changes nothing the definition defines, unless a selected part reads it.** No rule, metric, objective or constraint published with this specification reads it. A vendor part pinned in the definition's lock may declare keys under its own prefix, and only its module reads them, only when the part is selected. So the reference Evaluator ignores vendor data, except for the keys a selected part declares, and the [definition check](#the-definition-check) proves both: vendor data under keys no part declares changes no answer, and a declared key changes none when its part is not selected.
+- **A key's schema applies only when its reader is selected.** Assembly does not merge a part's keys into the input schema. `definition.json` declares each in `vendorData` ([`VendorDataDeclaration`](/specification/draft/schema#vendordatadeclaration)) with its `at`, `definition` and `schema`, the part that reads it in `readBy`, and `requiredWhenRead`. When that part is selected, the key's value MUST satisfy its schema (`INVALID_DATA` at the key otherwise), and a key that is `requiredWhenRead` MUST be at every object `at` names (`MISSING_REQUIRED_DATA` at the key otherwise). When it is not, the value is opaque, even one the schema refuses: a client may send data for several definitions or servers in one input.
+- **A server reads its own keys the same way.** A server declares each key it reads and which of its own objectives and constraints read it (see [Vendor data](/specification/draft/server/capability#vendor-data)). Without one of them selected, the same input means exactly what it means without the data.
+
+Definitions published before protocol version `2026-12-11` have no slot; their next version adds it. A key that a second server also wants is a candidate for a vendor part that both pin, and then for a part published with the specification or an optional field of the base's next minor version (see [Bases, parts and locks](#bases-parts-and-locks)). `com.example/max_hours_per_week`, an example vendor part for `scheduling.shifts`, declares the one key it reads; a request that selects the part and sends `"sixteen"` there gets `INVALID_DATA` at `/input/employees/0/vendorData/com.example~1maxWeeklyHours`, and one that does not select it is answered as if the key were absent:
+
+{/* include: examples/definitions/scheduling.shifts/constraints/com.example/max_hours_per_week/0.1.0/constraint.json#/input/vendorData */}
+```json constraint.json#/input/vendorData
+[
+  {
+    "key": "com.example/maxWeeklyHours",
+    "at": "/employees/-",
+    "definition": "The most hours this employee works in one week, for com.example/max_hours_per_week.",
+    "schema": {"type": "number", "minimum": 0},
+    "requiredWhenRead": false
+  }
+]
+```
+{/* end include */}
+
+## Packages
+
+A package is a directory of files: `definition.json`, which holds the input and solution schemas inline; the reference Evaluator, named in `evaluator` with the command that runs it; the case files, named in `cases`; and `lock.json`, the lock it is assembled from, named in `lock` with its digest, which only a [version published whole](#versions-published-whole) lacks.
+
+**The Evaluator** is a program run as its `command`, such as `["python3", "evaluator.py"]`, in the package's directory. It reads one [`EvaluatorRequest`](/specification/draft/schema#evaluatorrequest), `{input, objectives, constraints, solution}`, as JSON on standard input, and writes one [`EvaluatorResponse`](/specification/draft/schema#evaluatorresponse), `{valid, combinedObjective, metrics, constraints, issues}`, on standard output. `objectives` and `constraints` are an applied selection, placed as in an `EvaluateRequest`, so an issue's path, such as `/constraints/0`, means the same to the Evaluator and to the server. Without `solution`, the Evaluator checks only the input and the selection, as [validate](/specification/draft/server/validate) does.
+
+#### The Evaluator's contract
+
+- **What it may assume.** The Evaluator receives only requests that are valid Core and pass the schemas: input the input schema accepts, objectives and constraints the definition has, parameters their schemas accept, and the keys of selected parts' vendor data their schemas accept. Those checks come first, from the server or the check. An Evaluator MAY check them again; if it does, it MUST report the same issues the schema checks give, such as `UNSUPPORTED_SELECTION` at `/constraints/1/id`, and, as a server does ([Validate](/specification/draft/server/validate#rules)), run none of the definition's checks on a request whose selection fails them: given an unknown ID, the assembled Evaluator reports it with the other issues of Selection's rules and stops.
+- **What it must report.** Every issue it finds, with a [Core issue code](/specification/draft/basic#issues) where one fits, or one the definition adds, without stopping at the first; it skips only a check that needs a value that already failed. An objective selected twice, or two constraint instances with one instance ID, is `DUPLICATE_ID` at the second. Input that the input schema accepts but that lacks a field the selection requires, through `requiredBy` or `requiredWhenSoft`, is `MISSING_REQUIRED_DATA` at the field, at every item its path reaches; a definition built from a lock reports it from the declarations ([Assembly](#assembly)), and a case shows it ([The definition check](#the-definition-check)). For a solution it can measure, every metric the definition defines, one evaluation per constraint instance, and the combined objective ([Responses by situation](#responses-by-situation)).
+- **Where it locates a violation.** Each location is a JSON Pointer into `{input, solution}` at the item that breaks the instance. A violation of the whole plan, which belongs to no single item, has one location at the part of the solution it counts, such as `/solution/routes`, with the whole amount; the constraint's description says what is counted.
+
+An input case may break a schema on purpose; the check then confirms its expected issues without running the Evaluator.
+
+**A case file** is a [`ProblemDefinitionCaseFile`](/specification/draft/schema#problemdefinitioncasefile): a name, its layer, where it comes from, an Evaluator request and the response the Evaluator must give. Every field of that response is asserted, `combinedObjective` included. Issues are compared by code, path and rule; numbers are compared within the agreement tolerances. A case may also state, in `expected.infeasible`, that its input and selection admit no plan ([Cases that admit no plan](#cases-that-admit-no-plan)); that statement is not part of the Evaluator's response. [A worked evaluation](/learn/problem-definitions#a-worked-evaluation) shows one case in full.
+
+### Responses by situation
+
+Every response has all five fields. When `valid` is false, nothing is measured: `combinedObjective` is null, `metrics` and `constraints` are empty, and `issues` say where. [Cases](/learn/problem-definitions#cases) lists a case of `routing.vehicles` or `scheduling.shifts` for each situation.
+
+#### Responses that are not valid
+
+- **Input breaks the input schema:** `INVALID_DATA` at the place, such as `/input/visits/1/demand`, confirmed against the schema without running the Evaluator.
+- **Selection the definition does not have, or parameters their schema rejects:** `UNSUPPORTED_SELECTION` at the ID or the parameter, such as `/constraints/1/id`, also confirmed without the Evaluator.
+- **An objective or an instance ID repeated, or ranks missing or misplaced:** `DUPLICATE_ID` at the second item, or `UNSUPPORTED_SELECTION` at the path [Selection](/specification/draft/basic/selection#selected-objectives-and-constraints) gives for each mistake.
+- **Selection needs a field the input lacks:** `MISSING_REQUIRED_DATA` at the field.
+- **Input fails another check:** Core's `DUPLICATE_ID` or `UNKNOWN_REFERENCE`, or a code the definition adds, at the place in the input.
+- **Solution breaks a rule:** `RULE_BROKEN` with `path` at the place in the solution and `rule` the rule's ID.
+- **Solution names something the input lacks:** `UNKNOWN_REFERENCE` at the place in the solution, with `rule` the rule it breaks.
+
+#### Responses that are valid
+
+- **Input and selection only, accepted:** `combinedObjective` null; `metrics`, `constraints` and `issues` empty.
+- **A measured solution:** `combinedObjective` a number, or a list for a selection with ranks (null when a selected objective's metric has no value); every metric the definition defines; one entry per constraint instance; `issues` empty.
+- **Hard instance violated:** still `valid: true`; the entry has its `violation` and `locations`, and `penalty: null`, and adds nothing to `combinedObjective`.
+- **Soft instance:** the entry's `penalty` is a number, and weight × penalty is added to `combinedObjective`.
+- **Hard instance satisfied:** `violation: 0`, `penalty: null`, `locations` empty.
+- **A location needs more than a path:** the location adds a `detail` in the form of the constraint's `locationDetailSchema`.
+- **A metric the input cannot give:** the metric's `value` is null, and `reason` says why. When it is a selected objective's metric, `combinedObjective` is null too ([Combined objective](#combined-objective)).
+
+### Cases that admit no plan
+
+A case MAY state that its input and selection admit no plan: no solution keeps the definition's rules and every hard instance the case selects. It says so in `expected.infeasible` ([`CaseInfeasibility`](/specification/draft/schema#caseinfeasibility)), beside the Evaluator's response to the request, which is accepted: `valid` is true and, without a plan, nothing is measured. A [conformance suite](/specification/draft/conformance#claims-against-known-plans) then expects `infeasible` from a server asked to solve that input with that selection.
+
+The statement carries its evidence, a conflict set: hard instances of the case's selection that admit no solution together with the rules, as a [`conflict_set`](/specification/draft/server/solve#statuses-and-proofs) certificate's `data` holds them, with `minimal` true when leaving out any one member admits a solution. The [definition check](#the-definition-check) confirms it by trying every solution of the case's input, which the base's module lists ([Modules](#modules)), so the input is kept small enough to try them all. The module lists every solution or none: a list of some, such as representative plans of a routing input whose arrival times can take any value, would let the check confirm a conflict set that a plan it left out refutes. A case whose base's module lists no solutions, a case whose input has too many to try, and a case of a version published whole, which has no base module, give no conflict set and say why in `reason`; the statement is then its author's word. Either way, a feasible plan from a server refutes it, a defect of the definition and not of the server.
+
+The `scheduling.shifts` 0.3.0 lock has one such combination case: two employees cannot cover an early and a late shift on each of three dates when no one may work three days running. Of its 729 schedules, none keeps both `coverage` and `max_consecutive_working_days`, and each alone is kept by some:
+
+{/* include: problems/scheduling.shifts/0.3.0/combinations/infeasible-two-employees-three-days.json#/expected/infeasible */}
+```json infeasible-two-employees-three-days.json#/expected/infeasible
+{
+  "conflictSet": {
+    "instances": ["coverage", "max_consecutive_working_days"],
+    "minimal": true
+  },
+  "reason": null
+}
+```
+{/* end include */}
+
+`inventory.replenishment` 0.3.0 has three: the case `days-of-stock-short` of the part `days_of_stock`, and the combination cases `infeasible-no-order-days` and `infeasible-stock-expires-unsold`. Their order quantities are integers up to 10⁹, too many solutions to try, so the base's module lists none, and each case gives a reason instead, which shows by hand why no plan exists: in `days-of-stock-short`, neither product's first order can arrive in time to keep two days of stock; in `infeasible-no-order-days`, a product with no order days meets at most a third of its demand from stock; in `infeasible-stock-expires-unsold`, stock expires on a day nothing is demanded.
+
+### Digest
+
+A definition's digest is its identity: two servers that serve the same digest use the same definition.
+
+- **A definition assembled from a lock**: the SHA-256 ([FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)) of the lock's JSON Canonicalization Scheme form ([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)). The lock pins the base and each part by the same kind of digest, its combination cases and the assembler by the SHA-256 of their exact bytes, and each base and part pins its module and case files the same way, so one digest pins everything the definition means, and assembly adds nothing that is not pinned (see [Assembly](#assembly)).
+- **A [version published whole](#versions-published-whole)**, such as `routing.vehicles` 0.2.0: the SHA-256 of `definition.json` exactly as published. `definition.json` lists the Evaluator and every case file with the SHA-256 of its exact bytes, so one digest pins the whole package, as an OCI image's manifest digest does.
+
+Documents are pinned by their canonical form and files by their bytes. RFC 8785 writes one JSON value one way, with members sorted, no whitespace and numbers in their shortest form, so a document's digest depends on its value only: anyone who holds the base, the parts and the lock, in whatever layout, indentation or member order, computes the same digests. A module or a case is a file, passed along as it is.
+
+A definition holds meaning only. Labels, translations and display text live elsewhere, in a capability or an extension, so that they never change the digest. A client pins a definition's ID, version and digest, together with the selection it chose. The digest is the definition's fingerprint: a result names it in `problemDefinition.digest`, beside the [fingerprints](/specification/draft/server/solve#provenance) of its input and applied selection.
+
+## Serving a definition
+
+A server serves the definition's input and solution schemas in its capability, with the definition's digest and its lock, null only for a version published whole (see [Served definition](/specification/draft/server/capability#served-definition)). The served schemas equal the definition's as parsed JSON values, so a client can prepare input for a server it has never seen, and can tell from the digest whether two servers use the same definition.
+
+## The definition check
+
+Every definition passes a check when it is written or published, before any server is tested against it. Its author runs it before publishing, and a registry MUST run all of it, assembly included, on every version before listing it, and list none that fails, since the package a lock means is the one its assembler builds. The check confirms that:
+
+- the definition is assembled from a lock, or it is a [version published whole](#versions-published-whole), listed there by its ID, version and digest;
+- the `ProblemDefinition` document and every case file match their schemas, and every file matches its digest;
+- every case's request is an applied selection, as the Evaluator reads one: each selected objective's and constraint's `parameters` hold every parameter its schema gives a `default` for, as a result's `appliedSelection` does;
+- every objective names a metric the definition defines; every input field's path reaches its schema through `properties` and array `items` alone, and the field is declared `required` exactly when its object's schema lists it in `required`; every optional input field states what its absence means; a required field names no selections; `requiredBy` names objectives, constraints or open enum values the definition defines, and `requiredWhenSoft` names its constraints;
+- every issue code in the cases is Core's or one the definition adds;
+- every metric is computed, every objective measured, every rule broken, every constraint violated and every issue code the definition adds reported, by at least one case, and every optional input field is left out by at least one case whose response shows what its absence means: input the Evaluator accepts, or a solution it judges. An input case it rejects, or a `MISSING_REQUIRED_DATA` rejection, does not count. A field whose parent object is absent is left out too;
+- for a definition assembled from a lock, every selection that an input field's `requiredBy` or `requiredWhenSoft` names is shown requiring it by at least one case: the case selects that objective or constraint (as soft, for `requiredWhenSoft`), or has that open enum value at its field, and expects `MISSING_REQUIRED_DATA` at the field. The declaration says which selections need the field, at every item its path reaches, and the assembled Evaluator refuses an input without it from the declaration; the case is still required, since it is the input [conformance](/specification/draft/conformance) tests a server's refusal with;
+- for an input case whose request breaks a schema, the expected issues match the places it breaks, no more and no fewer: `INVALID_DATA` where the input schema rejects the input, or a selected part's vendor data key's schema its value, and `UNSUPPORTED_SELECTION` at an objective or constraint ID the definition does not have or at parameters their schema rejects; with them, the issues of [Selection](/specification/draft/basic/selection#selected-objectives-and-constraints)'s rules that the request breaks, which read no input: `DUPLICATE_ID` at a repeated objective or instance ID, and `UNSUPPORTED_SELECTION` where the table of rank mistakes puts a missing or misplaced rank or resolution, each matched exactly. A case names the place itself, such as a missing property; since JSON Schema validators report a place at the item or inside it differently, a reported path matches a schema error's when one path contains the other. An unknown ID's path, `/objectives/{i}/id` or `/constraints/{i}/id`, is matched exactly, as [conformance](/specification/draft/conformance#how-checks-are-judged) matches every other path. The Evaluator is not run on such a case, as a server runs none of the definition's checks on a request that breaks a schema ([Validate](/specification/draft/server/validate#rules));
+- the Evaluator gives every other case its expected response within the agreement tolerances, with issues compared by code, path and rule in any order, and locations in any order;
+- for a case that states its input and selection admit no plan ([Cases that admit no plan](#cases-that-admit-no-plan)): its request is accepted, and a plan it carries breaks a hard instance it selects; it gives a conflict set or, without one, a reason, not both; every member of the set is an instance its selection has hard; and, trying every solution of its input that the base's module lists, none that keeps the rules satisfies every member within its `satisfiedWithin`, and, when the set is `minimal`, leaving out any one member admits one. A case whose base's module has no `solutions`, or of a version published whole, gives a reason, since nothing lists its solutions;
+- every object of the input schema has the [vendor data slot](#vendor-data), and the Evaluator gives every case it judges the same response when vendor data under a key no part declares is added to every object of the input, and when a key a part declares is added, with a value its schema accepts and with one it refuses, to a request that does not select that part; the input schema accepts that request too;
+- for a definition assembled from a lock: every pin, module and case file and the assembler match their digests; the tool knows every pinned part's kind, every module's runtime and every required extension; every part's base range takes the pinned base; assembling the lock again with its pinned assembler gives the same package ([Assembly](#assembly)): the Evaluator byte for byte, and `definition.json` and the cases equal in their RFC 8785 form, the digests `definition.json` gives its files set aside; every case of the base and of each part passes, on what that base or part defines, under every lock that pins it, selects nothing but its own part, and carries no other part's input fields (see [Cases of a base or part](#cases-of-a-base-or-part)); every combination case selects at least two parts and gets its whole expected response, and every pinned part is in at least one, except that a lock with a single part needs no combination case, and one it has selects that part; a part adds only optional fields, and a vendor part only keys under its own prefix;
+- each new version of a base, a part or a definition gets at least the version bump its change needs (see [Changing a definition](#changing-a-definition)), each pin that a new version of a lock moves checked against the version the earlier lock pinned, and the next version of a version published whole is at least a new minor version ([Versions published whole](#versions-published-whole)).
+
+The specification's repository runs this check as `scripts/check-definitions.mjs`, with `scripts/packages.py check` for bases, parts and locks; the Python SDK runs the package check as `ocp-definition check`; [Create a Problem Definition](/develop/create-a-definition#write-the-base-and-parts) shows how to run it. The check tests a definition, not a server; servers are tested against a definition in the Problem Definition layers of [conformance](/specification/draft/conformance).
+
+## Changing a definition
+
+A change that alters the expected evaluation of any case, makes optional input required, or moves a rule between the rules and the selectable constraints changes what the problem means: it MUST get a new minor version before 1.0 and a new major version from 1.0. A reworded description changes the digest and is a new patch version, which servers match without a change. [Versioning](/specification/draft/basic/versioning#problem-definition-versions) gives what each kind of version may change.
+
+A base and each part have versions of their own, and a change is made where it belongs: a new rest rule is a new version of `min_rest`, and every definition that pins it moves when its author chooses to. The bump check works out the version a change needs and refuses a smaller one, as [buf](https://buf.build/docs/breaking/rules/) does for Protobuf schemas and [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) for Rust crates:
+
+- **A base or a part.** The check compares the two documents with their descriptions and a part's base range set aside, the two modules by digest, and the cases: every old case MUST be kept apart from its top-level source note, its expected response changed only by the entries of metrics the new version adds, and every case of the base or part, and every case and combination case of the definition that selects it, is run through the Evaluator assembled with the old version and with the new one, compared as the check compares responses, on the metrics the old version's definition has, so a metric the new version adds is set aside. When the old version of a part is written for an earlier base than the lock pins, as when a base moves by a minor version before 1.0 and every part is released again for it, no one lock takes both versions: each runs under a lock written for it, and the part's own old cases are compared on what the old version defines. Only a change to descriptions, added cases the unchanged module passes, or a new base range with the module, the declarations and every case's answer unchanged is a patch; text that says what a value means, such as `whenAbsent`, `whenEmpty`, `location`, `penalty` or a vendor data key's `definition`, is not a description. Anything else needs a minor version before 1.0. From 1.0, a base whose only change is new optional input fields, with its module unchanged and every old case answered the same, is a minor version; any other changed document or module needs a major version even when every old case gets the same answer: cases show only that nothing they test changed, so the check never approves a change to an Evaluator on its cases alone ([Versioning](/specification/draft/basic/versioning#problem-definition-versions)).
+- **A definition.** Its version moves at least as far as its lock's pins: a pin, or the assembler, moved by a patch is a patch; an added part is a minor version, since every earlier request means what it meant, and an added combination case alone is a patch; a pin or the assembler moved by more than a patch, a removed part, or a combination case changed or removed changes what earlier requests mean, a minor version before 1.0 and a major version from 1.0. One exception from 1.0: the base moved by a minor version within its major version is a minor version of the definition, since from 1.0 the check accepts a base's minor version only when it adds optional input fields and keeps its module. An edit only to the top-level source note is a patch under [published identity and versioning](/specification/draft/basic/versioning#published-identity). A combination case whose expected response gains only the entries of metrics the earlier definition does not have, such as an added part's, is kept. A pin's version is checked, not taken as claimed: each base or part a new lock moves gets the bump check above against the version the earlier lock pinned, and the lock is refused when that version is smaller than its change needs.
+
+## Bases, parts and locks
+
+A Problem Definition is written as several documents, each versioned on its own: a base, one part per constraint and one per objective, and a lock that pins one version of each. Servers that agree on a constraint share its part, and a server that needs one more constraint adds a part beside the others instead of forking the definition. The lock works as a lockfile does in npm ([`package-lock.json`](https://docs.npmjs.com/cli/configuring-npm/package-lock-json)), Cargo ([`Cargo.lock`](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html)) and Go ([`go.sum`](https://go.dev/ref/mod#go-sum-files)): it names the exact version and hash of everything the definition is built from, so the same lock always builds the same definition.
+
+The documents of `scheduling.shifts` 0.3.0 are laid out as:
+
+```text
+problems/scheduling.shifts/
+  base/0.3.0/                          base.json, base.py, cases/
+  constraints/min_rest/0.1.0/          constraint.json, measure.py, cases/
+  constraints/coverage/0.1.0/          ...and one folder per constraint
+  objectives/minimize_labor_cost/0.1.0/  objective.json, measure.py, cases/
+  0.3.0/                               lock.json, combinations/, and the assembled definition.json, evaluator.py, cases/
+```
+
+### Bases
+
+A base (`base.json`, a [`BasePackage`](/specification/draft/schema#basepackage)) is the shape of the problem: the input fields every request has or that more than one part reads, the solution, the [rules](#rules), the metrics, the issue codes, Core's two combined objective forms described in its terms, and the agreement tolerances. Its module checks the input, the selection and the solution against the rules, and computes the metrics. A field that two parts read belongs to the base, so that neither part can change what it means for the other: in `routing.vehicles`, a visit's service time is the base's, since both the time windows and the shifts read it.
+
+Bases published with this specification have plain IDs, such as `routing.vehicles`, one per decision structure: per shape of solution and per meaning of its numbers. Two problems need different bases when their solutions have a different shape, or when the same plan's numbers mean something different, such as an expected cost over uncertain demand against the cost of one known demand; how a definition models uncertainty is part of what its numbers mean. They are written by the protocol's maintainers with the servers that implement them. A base reaches 1.0 only once two independent servers serve a definition built on it; until then its 0.x versions are drafts.
+
+### Parts
+
+A constraint part (`constraint.json`, a [`ConstraintPackage`](/specification/draft/schema#constraintpackage)) is one selectable constraint: the declaration a definition's `constraints` lists, the base it is written for, as a caret range in npm's and Cargo's sense, which allows changes that keep the left-most non-zero part of the version: `^0.3.0` takes any 0.3.x, and `^0.0.3` only 0.0.3 (the range says which bases the part may be pinned with; the lock pins one exact version of each, so a definition never depends on a range), what it adds to the base's input, and a module that measures its violation, its locations and its penalty. As in npm, a base's pre-release version is taken only by a range that names a pre-release of the same x.y.z: `^0.3.0-beta.1` takes 0.3.0-beta.2, and `^0.3.0` does not. An objective part (`objective.json`, an [`ObjectivePackage`](/specification/draft/schema#objectivepackage)) is one selectable objective: its metric, direction and parameters, what it adds to the input, and a module when the base does not compute its metric.
+
+What a part adds to the input ([`PartInput`](/specification/draft/schema#partinput)):
+
+- **`fields`**: optional input fields, each at a path in the base's input with its schema, such as `/coverage` from the `coverage` part. A part never adds a field every input must have, and never names another part's field.
+- **`requires` and `requiresWhenSoft`**: the base's optional fields that it needs when it is selected, or selected as soft; they become the definition's `requiredBy` and `requiredWhenSoft`. A field the part adds itself says so in its own field declaration, such as `/coverage`, whose declaration in the `coverage` part names `coverage` in `requiredBy`.
+- **`vendorData`**: for a vendor part, the keys it reads in the [vendor data slots](#vendor-data), under its own prefix.
+
+A part its base's maintainers publish has a plain ID, such as `min_rest`, and may add fields: the base is the namespace, as with the parts of the bases published with this specification, or a vendor's parts of its own vendor-prefixed base. Any other part has a vendor-prefixed ID, such as `com.example/max_hours_per_week`, and adds only vendor data keys under its prefix, so that two vendors' parts never claim the same field. A part's ID is the ID of the objective or constraint it defines, as a client selects it.
+
+Kinds of part are open. A lock pins constraint parts in `constraints` and objective parts in `objectives`; a part of a kind this version does not define goes in `parts`, with its kind as an [identifier](/specification/draft/basic/extensions#identifier) under its author's prefix ([`OtherPartPin`](/specification/draft/schema#otherpartpin)). Every pinned part is part of what the definition means, so a tool that does not know a pinned part's kind refuses the lock; there is no optional part. A module names its `runtime`: Core's runtimes have plain names, and this version has one, `python3-stdlib` ([Modules](#modules)); a runtime a vendor defines would be named under its prefix, as a part kind is. A tool refuses a module with a runtime it does not know. A base, a part and a lock may carry `extensions`, which follow a message's rules and never change what a Core field of the document means ([Extensions in definitions](/specification/draft/basic/extensions#extensions-in-definitions)).
+
+### Locks
+
+A lock (`lock.json`, a [`ProblemDefinitionLock`](/specification/draft/schema#problemdefinitionlock)) is the definition: its ID, version and title; the assembler that builds it, by ID, version and the SHA-256 of its bytes ([`Assembler`](/specification/draft/schema#assembler)); its base and each part by ID, exact version and digest ([`PackagePin`](/specification/draft/schema#packagepin)); and its combination cases. Every part's base range MUST take the pinned base. A pin's digest is the SHA-256 of the document's RFC 8785 form, and the lock's own digest, computed the same way, is the [definition's digest](#digest). The lock of `scheduling.shifts` 0.3.0:
+
+{/* include: problems/scheduling.shifts/0.3.0/lock.json */}
+```json lock.json
+{
+  "kind": "ProblemDefinitionLock",
+  "id": "scheduling.shifts",
+  "version": "0.3.0",
+  "title": "Shift scheduling: a shift or a day off for each employee on each date",
+  "assembler": {
+    "id": "io.optimizationcontextprotocol/assembler",
+    "version": "0.2.1",
+    "digest": {
+      "sha256": "c6836bead544af924be2ae8bad78695ac4d81c2daee9d0413189a93b01091c63"
+    }
+  },
+  "base": {
+    "id": "scheduling.shifts",
+    "version": "0.3.0",
+    "digest": {
+      "sha256": "aa58e08fc64006313b1bf4faf88fea63524e421367c4ab581dd2c2228ea91324"
+    }
+  },
+  "constraints": [
+    {
+      "id": "coverage",
+      "version": "0.1.0",
+      "digest": {
+        "sha256": "f433414c66ccfe464288bf2bf8ad936e8c9412ac692d5ff681b5c8ea537a66ec"
+      }
+    },
+    {
+      "id": "min_rest",
+      "version": "0.1.0",
+      "digest": {
+        "sha256": "b8c142bca453399c3ce01ff7d87e1cff461dc21c9307c9446d02c0ca692c776f"
+      }
+    },
+    {
+      "id": "max_consecutive_working_days",
+      "version": "0.1.0",
+      "digest": {
+        "sha256": "aa9d9edd721db7959429fbfd7f7fdfeea026422b1af4a5d45c6fbcdf698e1821"
+      }
+    },
+    {
+      "id": "max_shifts_per_week",
+      "version": "0.1.0",
+      "digest": {
+        "sha256": "d94fbabea330901af59d184f9f62482a2073e6304dcbbcf00d6f279673ed4d26"
+      }
+    },
+    {
+      "id": "honor_requests",
+      "version": "0.1.0",
+      "digest": {
+        "sha256": "32d97e1e2334db124313dff1a0161ae0a41275fad22c2b0bb92a2252dd9db68e"
+      }
+    }
+  ],
+  "objectives": [
+    {
+      "id": "minimize_labor_cost",
+      "version": "0.1.0",
+      "digest": {
+        "sha256": "3e691b2e4e2326804d0ec170df3333b774122712f923c466d038a25a9df1a9e4"
+      }
+    },
+    {
+      "id": "minimize_workload_spread",
+      "version": "0.1.0",
+      "digest": {
+        "sha256": "607ea008cf1b77ffb5b70bd96937c8be7c64e241d63ba1540c5ff204eebc9885"
+      }
+    }
+  ],
+  "parts": [],
+  "cases": [
+    {
+      "path": "combinations/infeasible-two-employees-three-days.json",
+      "digest": {
+        "sha256": "c0b7d5ceeb35ecba3964fa0f4096fafd84835acd2235a7cb1a5f5f0a3f05e674"
+      },
+      "layer": "problem_definition_input"
+    },
+    {
+      "path": "combinations/instance-id-in-two-parts.json",
+      "digest": {
+        "sha256": "ed468265fcb00f5d8f27cea34a8d47f76eed3cfd4ab15812b4e5aeaa64da22b6"
+      },
+      "layer": "problem_definition_input"
+    },
+    {
+      "path": "combinations/ranked-without-a-rank.json",
+      "digest": {
+        "sha256": "6eb355d5bd4bba3ff2c2dfb509c0f84ff6c0670e45880e8e8bd3db6f6e502fbe"
+      },
+      "layer": "problem_definition_input"
+    },
+    {
+      "path": "combinations/ranked.json",
+      "digest": {
+        "sha256": "ce21f6ca8fb796f65f0a3292b7151905b165e3e305c99603a6d10bea2000da5d"
+      },
+      "layer": "problem_definition_evaluation"
+    },
+    {
+      "path": "combinations/weighted-sum-of-every-part.json",
+      "digest": {
+        "sha256": "46f162873baa76d00fe65af0bdcf43fc2ba796f0a62e23a02f0f20bf979a0ffd"
+      },
+      "layer": "problem_definition_evaluation"
+    }
+  ],
+  "extensions": {}
+}
+```
+{/* end include */}
+
+A lock holds its combination cases, in `combinations/`, each listed in `cases` with the SHA-256 of its bytes: requests that select several of its parts together, each a [`ProblemDefinitionCaseFile`](/specification/draft/schema#problemdefinitioncasefile) that asserts the Evaluator's whole response, `combinedObjective` included. They test what no single part's case can: a weighted sum of several terms, soft and hard instances together, the checks of the whole selection across parts, such as one instance ID used by two parts, and a ranked selection. Every pinned part is in at least one. A lock with a single part, such as one objective and no constraint, has nothing to combine and needs none; it may still hold cases that select that part, to check the combined objective. The 0.3.0 locks of `routing.vehicles` and `scheduling.shifts` hold five each, and that of `inventory.replenishment` seven: besides four of the same kinds in each, `routing.vehicles` and `inventory.replenishment` hold their 0.2.0 page's example, `scheduling.shifts` an input that admits no plan, and `inventory.replenishment` two such inputs ([Cases that admit no plan](#cases-that-admit-no-plan)); the ranked one of `scheduling.shifts` is the example in [Ranked objectives](/specification/draft/server/solve#ranked-objectives).
+
+**Where the documents come from.** A lock's base and part documents, with their modules and cases, and its assembler are published wherever the definition is published, beside the assembled package, and each is fetched by the digest the lock gives it, so that anyone holding the lock can confirm every pin and build the package again. Beside `lock.json`, each is at `documents/{digest}`, the lowercase hexadecimal SHA-256 that names it: for a base or part document the digest of its RFC 8785 form, as the lock pins it, and for the assembler, a module or a case the digest of its bytes, as the lock or its document lists it. So a client that has the package's location fetches every document from there alone, as an OCI registry serves each blob by its digest. The definitions published with this specification have theirs in the specification's repository: the base and parts under `problems/{id}/` as laid out above, and the assembler as `scripts/assembler.py`.
+
+A definition with one part more is another lock with an ID of its own, such as `com.example/shifts-with-hours`, which pins this base and these parts and the vendor part `com.example/max_hours_per_week`, with a combination case of its own.
+
+### Assembly
+
+Assembly turns a lock into the [package](#packages) that clients, servers and runners read, published beside `lock.json`. It is a reproducible build: the pinned assembler always gives the same files from the same lock, byte for byte, and the [definition check](#the-definition-check) assembles every lock again and compares. The lock pins the assembler, `io.optimizationcontextprotocol/assembler`, by the SHA-256 of its one file, which builds the package and runs inside every Evaluator it builds; the specification's repository publishes it as `scripts/assembler.py`. The package a lock means is the one its pinned assembler builds, and the Evaluator is that assembler's output, so the lock's digest, which pins the assembler's, identifies the Evaluator too. A tool MAY build the package another way, such as an implementation of the assembler in another language. It MUST then give documents equal to the pinned assembler's in their RFC 8785 form, `definition.json` and each case, with the digests `definition.json` gives its files set aside, since those are of the bytes that tool wrote; and an Evaluator that gives the same answer as the pinned assembler's on every case and combination case, compared as the definition check compares responses. A tool refuses a lock whose assembler it does not have, a pinned part of a kind it does not know, a module of a runtime it does not know, and a required extension it does not know.
+
+**The assembler and the protocol.** A lock names no protocol version, so a new protocol version leaves every definition, and its digest, as it is. A server MAY serve a definition under any protocol version the server supports, and answers by that version's rules. A protocol version that changes a number an Evaluator computes says so among its changes, and comes with a new version of the assembler and of each definition whose numbers it changes. The protocol's pages govern: where an assembler and these pages disagree, that version of the assembler is a bug, fixed by a new version of the assembler, which the next version of each lock that pins it pins. An earlier version stays as published: the specification keeps every version of the assembler it publishes, and a tool that assembles or checks definitions carries every one and uses the version the pin's digest names, so a definition built with an earlier assembler stays checkable, and a registry keeps listing it.
+
+**`definition.json`** has these members, in this order; the pinned assembler writes it as JSON with two-space indentation, UTF-8 without escaping non-ASCII characters, and a final newline, though only its value counts:
+
+- `kind`, `id`, `version` and `title`: `ProblemDefinition` and the lock's;
+- `lock`: `{"path": "lock.json", "digest"}`, the lock's [digest](#digest);
+- `inputSchema`: the base's input schema with each part's fields added: objective parts first, then constraint parts, each in the lock's order, and each part's fields in its own order. A field's path names its parent object, `-` standing for an array's items, and the field is added as the last member of that object's `properties`. A field that the base or another part already has is refused. Vendor data keys are not added (see [Vendor data](#vendor-data));
+- `solutionSchema`: the base's;
+- both schemas then begin with `$schema`, then, for a definition with a plain ID, `$id`, `https://optimizationcontextprotocol.io/problems/{id}/{version}/input.json` or `solution.json`, then `title`, `"{id} {version} input"` or `"{id} {version} solution"`, followed by the schema's other members in their order;
+- `inputFields`: the base's, with each part's `requires` and `requiresWhenSoft` added to the field's `requiredBy` and `requiredWhenSoft`, then each part's own field declarations, in the order above;
+- `solutionFields`: the base's;
+- `issueCodes`: the base's, then each part's, in the order above; a code declared twice is refused;
+- `rules`: the base's;
+- `metrics`: the base's, then each part's, in the order above, each with `definedBy` added last, the base or part that declares it as `{kind, id, version}`; a metric declared twice is refused;
+- `objectives`: for each objective part, `{id, metric, direction, parametersSchema, parameterFields, definedBy}`, `definedBy` naming the part;
+- `constraints`: for each constraint part, its ID and, those it has, `description`, `unit`, `penaltyUnit`, `tolerance`, `parametersSchema`, `parameterFields`, `location`, `locationDetailSchema`, `penalty` and `satisfiedWithin`, then `definedBy`, naming the part;
+- `combinedObjective`: the base's `weighted_sum` entry; `combinedObjectiveForms`: the base's two entries, `weighted_sum` and `lexicographic`;
+- `vendorData`: for each key a vendor part declares, `{key, at, definition, schema, readBy, requiredWhenRead}`, `readBy` naming that part; a key declared twice at one place is refused;
+- `openEnums`: the base's;
+- `evaluator`: `{"path": "evaluator.py", "digest", "command": ["python3", "evaluator.py"]}`;
+- `cases`: every case file of the package, sorted by path, with its digest and layer;
+- `tolerance`: the base's.
+
+`definedBy` says which base or part defines each number, as `readBy` says which part reads a vendor data key, so that a client, and a [conformance report](/specification/draft/conformance#by-base-and-part), can tell whose number it is: in `routing.vehicles` 0.3.0, the objective `minimize_total_distance` is defined by its part, and the metric it optimizes, `total_distance`, by the base.
+
+**The Evaluator**, `evaluator.py`, is one Python file that holds the lock, the base's and each part's document, each module's source and the assembler's source. When it starts, it checks each module and the assembler against their digests, then answers by the [Evaluator's contract](#packages). It checks a request in [Validate](/specification/draft/server/validate#rules)'s two steps. First, [Selection](/specification/draft/basic/selection#selected-objectives-and-constraints)'s rules, which read no input, item by item in the request's order, objectives first: an unknown ID is `UNSUPPORTED_SELECTION` at its `id`; a repeated objective or instance ID is `DUPLICATE_ID` at the second item, which later checks leave out; a rank on a hard instance, which breaks Core's schema, is `INVALID_DATA` at the item, as Core's schema issues are; and a missing or misplaced rank or resolution is one `UNSUPPORTED_SELECTION` at the path Selection's table gives, an objective missing both its rank and its resolution included. A request with an unknown ID or a hard instance's rank gets these issues and no others, as a server runs none of the definition's checks on it. Otherwise the definition's checks follow, and the Evaluator lists every issue it finds:
+
+1. **The input:** the base's input check, then the input check of each selected part, objectives first, each in the lock's order. A part that is not selected checks nothing.
+2. **The selection,** each item that is not a repeat, in the request's order, objectives first: the part's checks of its parameters, as sent, and, when they find nothing, of the item. Then the whole selection: the base's check, then each selected part's.
+3. **The data the selection needs:** first what the declarations require, `MISSING_REQUIRED_DATA` at every item an input field's path reaches that lacks the field, for each field that a selected objective or constraint names in its `requiredBy`, or a constraint selected soft in its `requiredWhenSoft`, whatever the selection's parameters (an item whose parent object is absent has no place for the field); then each selected part's check, whose issue at a place already reported takes that place, so that each place is reported once, and every key it declares `requiredWhenRead`, in the lock's order. An open enum value named in `requiredBy` is left to the part's check.
+
+A check that needs a value that already failed is skipped: when the base cannot read the input at all, every check that reads it; for an item whose parameters its checks refuse, every later check of that item. Only with no issues does the Evaluator check the solution against the rules, and only with none there does it measure: every metric of the base and of each pinned part, in the order `definition.json` lists them (the base's, then each objective part's, then each constraint part's, in the lock's order), each selected constraint instance, and the combined objective, `lexicographic` when the selection has ranks and `weighted_sum` when it has none, by the arithmetic of [Ranked objectives](/specification/draft/server/solve#ranked-objectives) and [Combined objective](#combined-objective), or null when a selected objective's metric has no value.
+
+**The cases**, in `cases/`, are every case of the base, then of each objective part and each constraint part in the lock's order, then each of the lock's combination cases, each under its own file name, as a `ProblemDefinitionCaseFile` with `package` naming the base, the part or the lock it comes from. A base's or a part's case gets the assembled Evaluator's whole response as its expected response; one whose request breaks a schema keeps its issues, with `valid` false and nothing measured. A combination case keeps the response its author wrote, which the check confirms.
+
+### Modules
+
+A base's or a part's module is a program that the assembled Evaluator runs, named with its `runtime` and pinned by the SHA-256 of its bytes. This version of the protocol has one runtime, `python3-stdlib`: a Python 3 module that imports only the standard library. The Evaluator runs each module as a module of its own. A part's module finds its base's module under the global name `base`, and reads the input only through the view the base builds.
+
+An issue is a dict `{"code", "path", "message"}`, with `"rule"` for a broken rule. A metric's function returns `{"value", "reason"}`. Every function is optional unless marked required.
+
+| Module | Function | What it does |
+| --- | --- | --- |
+| base | `check_input(input) -> (issues, view)`, required | Checks the input beyond its schema and builds the view, the object every other function reads the input through; the view is `None` when the input cannot be read at all. |
+| base | `check_selection(view, objectives, instances) -> issues` | Checks the whole selection: the applied objectives and the constraint instances, as the dicts below, each that passed its own checks. |
+| base | `check_solution(view, solution) -> issues`, required | Checks the solution against the rules, and binds it to the view for measuring. |
+| base | `METRICS`, required | A dict from each metric ID the base defines to `fn(view, parameters) -> {"value", "reason"}`; may be empty. |
+| base | `solutions(view) -> iterable of solutions` | Every solution of the input's shape, the rules unchecked, each in the solution schema's form. Only the definition check calls it, to try every solution of a small input for a [case that admits no plan](#cases-that-admit-no-plan); the Evaluator never does. It lists every solution, or the module does not define it: a base whose solutions it cannot all list, such as plans with times that can take any value, has no `solutions`. Without it, a case of the base's definitions that admits no plan gives a reason, not a conflict set. |
+| part | `check_input(view) -> issues` | Checks the fields the part adds; run only when the part is selected. |
+| part | `check_parameters(view, parameters, path) -> issues` | Checks an item's parameters as sent, before defaults are filled in; `path` is the item's `parameters`. |
+| part | `check_instance(view, item, path) -> issues` | Checks one selected item, as the dict below, its parameters filled in; run only when `check_parameters` found nothing. `path` is the item, such as `/constraints/2`. |
+| part | `check_selection(view, items) -> issues` | Checks the part's selected items together, once: those of its items, as the dicts below, that passed their own checks. Not run when none did. |
+| part | `check_needed_data(view, items) -> issues` | Checks that the input has what the selected items need beyond what the declarations require, once, with the same items as `check_selection`: the Evaluator already reports `MISSING_REQUIRED_DATA` at every item that lacks a field the part's `requiredBy` and `requiredWhenSoft`, or its `requires` and `requiresWhenSoft`, make required, and an issue this function gives at a place already reported takes that place, so that each place is reported once. Not run when none passed. |
+| constraint part | `measure(view, parameters) -> {"violation", "locations"}`, required | Measures one instance. |
+| constraint part | `penalty(view, parameters, measured) -> number` | A soft instance's penalty; without it, the violation. |
+| part | `METRICS`, required | The metrics the part defines, as the base's. |
+
+No function that takes the view runs when the base's `check_input` returns `None` for it, and none of them runs on a request that fails Selection's rules in the first step ([Assembly](#assembly)).
+
+**The items.** An applied objective, as `check_selection` and `check_instance` get it, is a dict with these keys:
+
+| Key | Value |
+| --- | --- |
+| `kind` | `"objective"` |
+| `id` | The objective's ID. |
+| `weight` | Its weight. |
+| `parameters` | Its parameters as applied: those sent, and the parameters schema's defaults for the rest. |
+| `rank`, `resolution` | Its rank and resolution in a ranked selection; `None` in a selection without ranks. |
+| `selection` | The item as the request sent it. |
+
+A constraint instance has `kind` `"constraint"`, `id`, `instanceId` (the constraint's `id` when the request gives none), `hardness`, `weight` (`None` for a hard instance), `rank` (`None` without one), `parameters` and `selection`, with the same meanings. Items come in the request's order; a repeated item, and one whose own checks found issues, is left out.
+
+**Metric parameters.** A metric's function gets `parameters`, `{}` for a metric without a `parametersSchema`. A metric with one is measured with each selected objective's parameters for it: those of the objective's applied parameters that the metric's `parametersSchema` names, under the same names, with the metric's defaults for the rest. When several selected objectives use one metric, it is measured once for each different set of parameters, in the request's order, and each measurement is a metric entry of its own with its `parameters`; when none does, it is measured once with its defaults. Each objective's value is its metric measured with its own parameters, so an objective's value is always its metric's, and the raw value each objective adds to the combined objective is one a result reports in `metrics`. No metric published with this specification has parameters. An objective part whose metric the base computes needs no module.
+
+**What a part may use of its base.** A part reads the input through the view and may call the base module's functions; which of them a part may use is part of the base's contract. Each base documents its view and functions on its problem page, such as `view.worked()` and `base.in_scope` of [`scheduling.shifts`](/problems/scheduling-shifts-0-3#the-base-module). A vendor's part uses only what that page documents, so that a new version of the base that keeps them keeps the part working.
+
+**Runtimes.** Core's runtimes have plain names, and `python3-stdlib` is the only one this version defines; a runtime a vendor defines would be named under its prefix. A tool refuses a module whose runtime it does not know.
+
+### Cases of a base or part
+
+Each base and part carries its own cases ([`PackageCaseFile`](/specification/draft/schema#packagecasefile)): a request and what the base or part defines about it, which is all its expected response asserts: `valid`, the issues by code, path and rule, the metrics the base or part computes (for an objective part, also the metric it optimizes), and the evaluations of the constraint instances the request selects. It does not assert the combined objective, nor another part's metrics. A part's case selects that part only, or nothing, and its input has only the base's fields and the part's own; a base's case selects no part, though it may name an ID that no definition has, to test how an unknown selection is refused, and like any request it may select no objective ([Selection](/specification/draft/basic/selection#selected-objectives-and-constraints)). A case therefore holds in every definition that pins its part, and the check runs it under each lock that does.
+
+[Assembly](#assembly) copies each case into the package with the assembled Evaluator's whole response as its expected response, combined objective included, so in the package every case asserts the whole response, and a server is compared on all of it. A lock's [combination cases](#locks) are written that way from the start.
+
+[Conformance](/specification/draft/conformance#by-base-and-part) reports a server's results by the base, the part or the lock, each judged on what it defines, as `definedBy` in `definition.json` names it, so a report shows, for example, that a server fails `min_rest` and passes every other part, and a combined objective computed wrongly fails the lock, not the parts whose cases it appears in. An objective part's case asserts the metric the part optimizes, but when the base defines that metric, a server's value of it is judged under the base.
+
+### Server specifics
+
+Server specifics are the server's own: its capability, its own objectives, constraints and metrics, and its vendor data keys. They are visible to clients and listed as [outside the definition](/specification/draft/conformance#outside-the-definition), but never part of a definition. A definition written from one server stays under that vendor's prefix until a second server serves it; a vendor part that a second server wants is a candidate for a part published with this specification.
+
+## Versions published whole
+
+Before the first release (protocol `2026-12-31`), a definition could also be written whole: one package, `definition.json` with its Evaluator and cases, without a base, parts or a lock. That form is deprecated, in the sense of the [Kubernetes deprecation policy](https://kubernetes.io/docs/reference/using-api/deprecation-policy/) and Google's [AIP-185](https://google.aip.dev/185): what was published in it is still served and read, and no new version is written in it.
+
+- **Every new version is built from a lock**, with a base and at least one part. A registry, or anyone else who publishes definitions, MUST NOT accept a new version without its lock.
+- **The versions published whole stay valid**, under the rules they were published with. A version's digest is the SHA-256 of its `definition.json` ([Digest](#digest)); `lock` is null in a capability's `problemDefinitions` entry and in its served definition ([Served definition](/specification/draft/server/capability#served-definition)); and it offers one combined objective form, `combinedObjective` ([Combined objective](#combined-objective)). A client sees from `lock` which kind of version it has.
+- **A declaration is the meaning.** The Evaluators of `inventory.replenishment` 0.1.0, 0.1.1 and 0.2.0 accept more than the declaration of `/products/-/lost_sale_cost` says: with `fill_rate` selected soft, they accept a product outside the constraint's `products` scope without a lost sale cost, though the declaration requires the field at every product. The declaration is what the field means, and a server's [input schema](/specification/draft/server/input-schema) for that selection requires it at every product; those Evaluators stay as published. From 0.3.0, the Evaluator refuses such an input.
+- **The list is closed.** The definition check accepts a definition without a lock only when its ID, version and digest are listed here, in `problems/published-whole.json` in the specification's repository:
+
+{/* include: problems/published-whole.json#/versions */}
+```json published-whole.json#/versions
+[
+  {
+    "id": "inventory.replenishment",
+    "version": "0.1.0",
+    "digest": {
+      "sha256": "0e2a484b24db8da3868b095b866d1746a10259d3437ef82a95c1e426e42e3028"
+    }
+  },
+  {
+    "id": "inventory.replenishment",
+    "version": "0.1.1",
+    "digest": {
+      "sha256": "f9097cd9cf766b0cbcc49271287cd0e3a7de66eca1e79f9436365c2fcf309bc6"
+    }
+  },
+  {
+    "id": "inventory.replenishment",
+    "version": "0.2.0",
+    "digest": {
+      "sha256": "31787b9d89a259970a18783ebcbe84ae3543b2217af46db713cfe74bd038ab80"
+    }
+  },
+  {
+    "id": "routing.vehicles",
+    "version": "0.1.0",
+    "digest": {
+      "sha256": "79f159902b81a7cdb8e9050e438728fc31c6e0243437c1689ebbdc2aa70f958c"
+    }
+  },
+  {
+    "id": "routing.vehicles",
+    "version": "0.1.1",
+    "digest": {
+      "sha256": "3648322cb03229eeaa98e5190af15ca7ce98c3a861dd43f7a259c511c4286938"
+    }
+  },
+  {
+    "id": "routing.vehicles",
+    "version": "0.2.0",
+    "digest": {
+      "sha256": "7195af8c7228232613faaac254793e053f709d91a81b25dbd2e495726e50325a"
+    }
+  },
+  {
+    "id": "scheduling.shifts",
+    "version": "0.1.0",
+    "digest": {
+      "sha256": "61269589d9590624f021d9d69a2bc8bab2958b03fc97542cfafff9455f839b06"
+    }
+  },
+  {
+    "id": "scheduling.shifts",
+    "version": "0.1.1",
+    "digest": {
+      "sha256": "8c0aa2c3dc22be903f464a97994b9bed27b620a7bd59b9a6c55e14d62f5898a4"
+    }
+  },
+  {
+    "id": "scheduling.shifts",
+    "version": "0.2.0",
+    "digest": {
+      "sha256": "85bc3d159801fcdfb0c640329808c19091b86bf87a5acc87dc7934407ae72d4a"
+    }
+  }
+]
+```
+{/* end include */}
+
+- **The next version of one is built from a lock**, and is at least a new minor version: assembled from a lock, `definition.json` gains `lock`, each term's `definedBy` and `combinedObjectiveForms`, more than a patch may change ([Changing a definition](#changing-a-definition)). Each definition published with this specification went from 0.2.0, written whole, to 0.3.0, built from a lock, and [Problem Definitions](/problems/overview) lists what changed.

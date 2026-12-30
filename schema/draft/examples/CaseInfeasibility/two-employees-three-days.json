@@ -1,0 +1,7 @@
+{
+  "conflictSet": {
+    "instances": ["coverage", "max_consecutive_working_days"],
+    "minimal": true
+  },
+  "reason": null
+}

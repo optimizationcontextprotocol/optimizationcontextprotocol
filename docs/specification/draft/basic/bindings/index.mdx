@@ -1,0 +1,30 @@
+---
+title: "Overview"
+---
+
+A binding defines how OCP messages are carried between a client and a server. Bindings are covered by the protocol version, not versioned in messages.
+
+## Operations in each binding
+
+| Operation | HTTP | MCP tool | In-process (Python) |
+| --- | --- | --- | --- |
+| [get capability](/specification/draft/server/capability) | `GET /v1/capability` | `ocp_get_capability` | `get_capability()` |
+| [get input schema](/specification/draft/server/input-schema) | `POST /v1/input-schema` | `ocp_get_input_schema` | `get_input_schema()` |
+| [validate](/specification/draft/server/validate) | `POST /v1/validate` | `ocp_validate` | `validate()` |
+| [solve](/specification/draft/server/solve), answered directly | `POST /v1/solve` | `ocp_solve` | `solve()` |
+| [start solve job](/specification/draft/server/jobs#start-a-solve-job) | `POST /v1/solve-jobs` | `ocp_start_solve_job` | not offered |
+| [get job](/specification/draft/server/jobs#get-a-job) | `GET /v1/solve-jobs/{jobId}` | `ocp_get_solve_job` | not offered |
+| [cancel job](/specification/draft/server/jobs#cancel-a-job) | `POST /v1/solve-jobs/{jobId}/cancel` | `ocp_cancel_solve_job` | not offered |
+| [evaluate](/specification/draft/server/evaluate) | `POST /v1/evaluate` | `ocp_evaluate` | `evaluate()` |
+
+[Extensions](/specification/draft/basic/extensions#extension-operations) can add operations of their own, under `/v1/ext/{name}/` in HTTP and as MCP tools named `ocp_ext_{name}_{operation}`.
+
+The [HTTP](/specification/draft/basic/bindings/http) and [MCP](/specification/draft/basic/bindings/mcp) bindings carry calls over a network; the [in-process](/specification/draft/basic/bindings/python-port) binding, within one Python process.
+
+## What every binding shares
+
+- Every binding carries Core messages unchanged. A binding does not add fields to them or remove fields from them. Where a binding carries a request in its own form, such as an HTTP `GET` with the job ID in the path, the request means exactly the Core request message.
+- Every call gets one response. A [solve job](/specification/draft/server/jobs) is followed with further calls, not by keeping a connection open.
+- Each network binding's size limits are the server's, declared per binding in its capability's [`sizeLimits`](/specification/draft/server/capability#size-limits): at least 128 KiB for a request and 1 MiB for a response. An extension can let a larger document travel by reference.
+- A binding that offers jobs offers all three job operations. A server offers them when its [`jobSupport`](/specification/draft/server/capability#job-support) is `optional` or `required`.
+- Trust, isolation, lifetime and recovery depend on how a server is deployed and are not described in messages.

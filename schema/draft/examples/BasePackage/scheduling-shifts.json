@@ -1,0 +1,202 @@
+{
+  "kind": "BasePackage",
+  "id": "scheduling.shifts",
+  "version": "0.3.0",
+  "title": "Shift scheduling: a shift or a day off for each employee on each date",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["horizon", "shiftTypes", "employees"],
+    "properties": {
+      "horizon": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["start", "end"],
+        "properties": {
+          "start": {"type": "string", "format": "date"},
+          "end": {"type": "string", "format": "date"},
+          "vendorData": {
+            "$ref": "https://optimizationcontextprotocol.io/schemas/draft/core.json#/$defs/VendorData"
+          }
+        }
+      },
+      "shiftTypes": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "start", "end"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "start": {
+              "type": "string",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "end": {
+              "type": "string",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "vendorData": {
+              "$ref": "https://optimizationcontextprotocol.io/schemas/draft/core.json#/$defs/VendorData"
+            }
+          }
+        }
+      },
+      "employees": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "vendorData": {
+              "$ref": "https://optimizationcontextprotocol.io/schemas/draft/core.json#/$defs/VendorData"
+            }
+          }
+        }
+      },
+      "vendorData": {
+        "$ref": "https://optimizationcontextprotocol.io/schemas/draft/core.json#/$defs/VendorData"
+      }
+    }
+  },
+  "solutionSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "For each employee, the shift type or day off on each date of the horizon.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schedule"],
+    "properties": {
+      "schedule": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["employee", "days"],
+          "properties": {
+            "employee": {"type": "string", "minLength": 1},
+            "days": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["date", "shift"],
+                "properties": {
+                  "date": {"type": "string", "format": "date"},
+                  "shift": {
+                    "type": ["string", "null"],
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "inputFields": [
+    {
+      "path": "/horizon",
+      "description": "The planning dates, from start to end, both included. Dates and times are local, without a time zone: every date has 24 hours.",
+      "unit": null,
+      "presence": "required",
+      "requiredBy": [],
+      "requiredWhenSoft": [],
+      "whenAbsent": null,
+      "whenEmpty": null
+    },
+    {
+      "path": "/employees",
+      "description": "The people to schedule. At least one.",
+      "unit": null,
+      "presence": "required",
+      "requiredBy": [],
+      "requiredWhenSoft": [],
+      "whenAbsent": null,
+      "whenEmpty": null
+    }
+  ],
+  "solutionFields": [
+    {
+      "path": "/schedule/-/employee",
+      "description": "The employee the row is for.",
+      "unit": null
+    },
+    {
+      "path": "/schedule/-/days/-/date",
+      "description": "A date of the horizon.",
+      "unit": null
+    },
+    {
+      "path": "/schedule/-/days/-/shift",
+      "description": "The shift type the employee works on the date, or null for a day off.",
+      "unit": null
+    }
+  ],
+  "issueCodes": [
+    {
+      "code": "DUPLICATE_ENTRY",
+      "description": "A second fixed or history entry for the same employee and date."
+    }
+  ],
+  "rules": [
+    {
+      "id": "each_employee_each_date_once",
+      "kind": "validity",
+      "fields": ["/employees", "/horizon"],
+      "description": "The schedule has one row per employee, and each row lists every date of the horizon once, in order, with a shift type or null for a day off."
+    },
+    {
+      "id": "known_ids_only",
+      "kind": "validity",
+      "fields": ["/employees", "/shiftTypes"],
+      "description": "The schedule names only employees and shift types in the input."
+    }
+  ],
+  "metrics": [],
+  "combinedObjectiveForms": [
+    {
+      "form": "weighted_sum",
+      "value": "number",
+      "tolerance": {"relative": 1e-09, "absolute": 1e-09},
+      "description": "Each selected objective's weight times its metric divided by its scale, plus each soft instance's weight times its penalty."
+    },
+    {
+      "form": "lexicographic",
+      "value": "ordered_list",
+      "description": "Core's ranked form. Each selected objective and soft constraint instance has a rank, a lower rank counting first. An objective's term is its weight times its value (negated when maximized), rounded down to a multiple of its resolution, divided by its scale; a soft instance's term is its weight times its penalty. The value lists the sum of the terms of each rank used, lowest rank first, compared item by item.",
+      "tolerance": {"relative": 1e-09, "absolute": 1e-09}
+    }
+  ],
+  "openEnums": [],
+  "module": {
+    "path": "base.py",
+    "digest": {
+      "sha256": "3d04db7ccf675cc56920fd655f34eefa2f27b28f7309c56a298ca2f73ab99c1c"
+    },
+    "runtime": "python3-stdlib"
+  },
+  "cases": [
+    {
+      "path": "cases/constraint-not-offered.json",
+      "digest": {
+        "sha256": "dfddd24931113d8500eeed265ae5376a9accd3dc5bc35fa9e9dda4c02420ab4b"
+      },
+      "layer": "problem_definition_input"
+    },
+    {
+      "path": "cases/date-listed-twice.json",
+      "digest": {
+        "sha256": "d21a3273d2b0c97fda6e793b8b1a4d0458230680f7e34f7eca9c5155274e7458"
+      },
+      "layer": "problem_definition_evaluation"
+    }
+  ],
+  "tolerance": {"relative": 0, "absolute": 0},
+  "extensions": {}
+}

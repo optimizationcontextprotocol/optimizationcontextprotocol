@@ -1,0 +1,155 @@
+---
+title: "Check conformance"
+description: "Run the conformance runner against a server, read its report layer by layer, and know what a pass does and does not show."
+---
+
+The [conformance runner](https://github.com/optimizationcontextprotocol/conformance) checks a running OCP server as a black box, over HTTP or MCP, the way any client would see it. It writes a conformance report: every check it ran, its outcome, and the rule it enforces. The report's format and the four layers are defined in the specification's [Conformance](/specification/draft/conformance) page; this page shows how to run the runner and read what it says.
+
+### Prerequisites
+
+- Python 3.12 or later and [uv](https://docs.astral.sh/uv/)
+- A running server, such as the one from [Build a server](/develop/build-server), and a copy of the [Problem Definition](/learn/problem-definitions) package it serves
+
+## Run it
+
+<Steps>
+  <Step title="Install the runner">
+    ```bash
+    git clone https://github.com/optimizationcontextprotocol/conformance
+    cd conformance
+    uv sync
+    ```
+  </Step>
+  <Step title="Start your server">
+    ```bash
+    uv run --directory ../routing-server python routing_server/server.py --http 8000
+    ```
+  </Step>
+  <Step title="Run the checks">
+    Give the runner the server's address and the folder of the Problem Definition package it serves. The runner tests the definition's cases only when it has the package whose ID and version the server serves, and the package's files must match their digests.
+
+    <Tabs>
+      <Tab title="HTTP">
+        ```bash
+        uv run ocp-conformance --http http://127.0.0.1:8000 \
+          --definition ../routing-server/routing_server/routing.vehicles/0.3.0
+        ```
+      </Tab>
+      <Tab title="MCP">
+        The runner starts the server itself, as an MCP host would:
+
+        ```bash
+        uv run ocp-conformance --definition ../routing-server/routing_server/routing.vehicles/0.3.0 \
+          --mcp-command "uv run --directory ../routing-server python routing_server/server.py"
+        ```
+      </Tab>
+    </Tabs>
+
+    Add `--json` for the report as a [`Conformance`](/specification/draft/schema#conformance) message. The exit code is 0 only when every check passed or does not apply.
+  </Step>
+</Steps>
+
+## Read the report
+
+For the first-fit server from [Build a server](/develop/build-server), the report reads as follows, with the line for each check left out:
+
+```text
+OCP 2026-12-31 conformance of first-fit-routing 0.1.0 over HTTP: http://127.0.0.1:8000
+Artifact: not given (--artifact)
+
+Protocol: 32 pass, 8 not applicable
+Problem definition: input: 12 pass, 3 not applicable
+Problem definition: evaluation: 90 pass, 17 not applicable
+Capability: 18 pass, 14 not applicable
+
+By base and part (the problem definition checks judged under each)
+  base routing.vehicles 0.3.0: 47 pass
+  lock routing.vehicles 0.3.0: 34 pass, 6 not applicable
+  constraint time_windows 0.1.0: 5 pass
+  ...
+
+Outside the definition routing.vehicles 0.3.0 (listed, not checked; no effect on the result)
+  Nothing: the server declares nothing of its own.
+
+Result: every check passed or does not apply.
+```
+
+The list by base and part shows which piece of the definition a failure belongs to, so a server that fails one constraint is not judged by it on the others.
+
+Each layer answers a different question, and a server can pass one and fail another.
+
+**Protocol.** Does the server speak OCP? The runner reads the capability, sends requests that must be refused, such as an unknown field, a duplicate selection or an unsupported version, runs solve jobs if the server offers them, and checks every answer for valid Core, the echoed solve ID, the applied selection and the binding's framing.
+
+**Problem Definition: input.** Does the server read input as the definition does? Each input case of the package goes to validate, and the server's answer must match the expected issues.
+
+**Problem Definition: evaluation.** Does the server measure plans as the definition does? Each evaluation case goes to evaluate and must match within the definition's agreement tolerances. The runner also solves each case's input and checks the server's own plan with the [reference Evaluator](/learn/problem-definitions#the-reference-evaluator): a plan reported feasible keeps every rule and hard constraint, and every number reported is the Evaluator's, in the unit the definition declares. When the server claims `optimal` or `infeasible`, or reports a bound, the runner also measures every plan the definition's cases hold for the same input, under the same selection. A case plan that keeps every rule and hard constraint refutes an `infeasible` claim, and refutes an `optimal` claim or a bound that it beats beyond the tolerances. So when you write a definition, put the best plans you know in its cases: they are what this check compares against.
+
+**Capability.** Does the server do what it declares? The served schemas and digest must be the package's; declared selections are accepted and undeclared ones refused; time limits outside the budget are refused; and the declared size limits hold. The runner also has checks for two extensions that are not published yet, one for sending documents by reference and one for reporting solve progress. They do not apply to a server that lists neither.
+
+Every check line names its rule, with a link, so a failure points to the paragraph of the specification it breaks.
+
+## Not applicable and not tested
+
+Two outcomes are not passes and not failures, and they mean different things.
+
+**Not applicable** means the server declared something that rules the check out. This server offers no solve jobs, so the job checks do not apply; it accepts constraints only as hard, so the definition's cases that select one as soft do not apply:
+
+```text
+  n/a   job-lifecycle: jobSupport is forbidden
+  n/a   evaluation-case/unassigned-visit-soft [constraint all_visits_assigned 0.1.0]: the case selects constraint all_visits_assigned soft, a hardness its declaration does not support (hard)
+```
+
+A narrow offer is allowed, but the report shows how much of the definition was tested. Offer more, and more cases apply.
+
+**Not tested** means the runner could not run the check. It never counts as a pass. Without `--definition`, for example, the runner has no package to take cases from, so it cannot check how the server reads input or measures plans. The result is "does not conform" with zero failures:
+
+```text
+  ----  input-cases: no package for routing.vehicles 0.3.0 was given (--definition; given: none)
+  ----  evaluation-cases: no package for routing.vehicles 0.3.0 was given (--definition; given: none)
+  ...
+Result: does not conform. 0 failed, 16 not tested (not tested is not a pass).
+```
+
+A Problem Definition layer in which no case applies at all is not tested either, and the report lists every case with the reason it did not apply.
+
+## Outside the definition
+
+The report also lists what lies outside the definition: objectives, constraints, metrics and vendor data the server adds under its own prefix. A server never requires input the definition leaves optional; the input layer checks that, and a server that needs more input reads it as vendor data, for an objective or constraint of its own or for a vendor part that its definition pins. These are declared by the server and not checked against the definition. They change no outcome, but a client comparing servers will want to know.
+
+A server that offers a constraint of its own adds this to its report:
+
+```json
+"outsideDefinition": [
+  {
+    "problemDefinition": {"id": "routing.vehicles", "version": "0.3.0"},
+    "declaredByServer": [
+      {
+        "kind": "constraint",
+        "id": "com.example/driver_breaks",
+        "definition": "Each driver takes a 30-minute break within every 4.5 hours of driving"
+      }
+    ]
+  }
+]
+```
+
+## What a pass does not show
+
+The runner sees only what a server answers. It cannot see whether a solve searched past its time limit, whether an `optimal` proof is mathematically sound beyond the plans the cases hold, or whether job IDs can be guessed. A pass covers the cases in the package. It is not acceptance, and it says nothing about how good the plans are: conformance shows that a server follows the protocol, and benchmarks show how well it solves.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Build a server" icon="server" href="/develop/build-server">
+    The server checked on this page
+  </Card>
+  <Card title="Specification: conformance" icon="book" href="/specification/draft/conformance">
+    The layers and the report format
+  </Card>
+  <Card title="Create a Problem Definition" icon="file-code" href="/develop/create-a-definition">
+    Test a definition before any server is built for it
+  </Card>
+  <Card title="Registry" icon="database" href="/develop/registry">
+    Where conformance reports are published with servers
+  </Card>
+</CardGroup>
