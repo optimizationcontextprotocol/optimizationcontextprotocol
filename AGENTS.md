@@ -23,6 +23,8 @@ messages look the same and mean the same?** Tell the maintainer the answer and t
   changed, or when a published package did. It cannot see a meaning that changed only in text: that is what the
   question is for.
 - A fix on `main` is merged into `draft` the same day (`git switch draft && git merge main`), so the next release has it.
+- This rule is for the specification. The SDKs, the conformance runner and the servers have their own versions and do
+  most work on `main`; each repository's `AGENTS.md` says when, if ever, it uses `draft`.
 - A released version never changes and its number is never used again. A correction is a new version.
 - A preview is a numbered tag on `draft`, for someone who asked to try a change. Do not build on `draft` without one.
 - Only the maintainer decides on a release. Never create or move a release tag without being asked.
