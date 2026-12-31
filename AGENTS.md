@@ -7,8 +7,7 @@ before every push.
 
 `main` holds the last release and its fixes. `draft` holds the next release: its messages carry the protocol version
 `draft`, and it promises nothing until it is released
-([Releases, previews and the draft](docs/specification/draft/basic/versioning.mdx)). `draft` is created right after the
-first release, `2026-12-31`; until that tag exists, all work is on `main`.
+([Releases, previews and the draft](docs/specification/draft/basic/versioning.mdx)). The first release is `2026-12-31`.
 
 Before you edit, ask: **would a server and an app built on the last release still work unchanged, and would their
 messages look the same and mean the same?** Tell the maintainer the answer and the branch before you start.
