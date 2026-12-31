@@ -11,7 +11,7 @@ description: "OCP에서 확정된 부분, 바뀔 수 있는 부분, 아직 되�
 | --- | --- | --- |
 | 프로토콜 `2026-12-31` | **릴리스됨** | 메시지가 바뀌지 않습니다. 메시지를 깨는 변경은 새 날짜로 나오며, 서버 하나가 두 버전을 모두 지원할 수 있습니다. |
 | `routing.vehicles`, `scheduling.shifts`, `inventory.replenishment` 0.3.0 | **릴리스됨** | 이 버전들은 바뀌지 않습니다. 아직 1.0 미만이므로 다음 버전의 형태는 다를 수 있습니다. |
-| Python SDK 0.1.0 | **사용 가능, 바뀔 수 있음** | 프로토콜을 따릅니다. 함수와 옵션 이름은 0.2에서 바뀔 수 있습니다. |
+| Python SDK 0.1.1 | **사용 가능, 바뀔 수 있음** | 프로토콜을 따릅니다. 함수와 옵션 이름은 0.2에서 바뀔 수 있습니다. |
 | Conformance runner 0.1.0 | **사용 가능, 바뀔 수 있음** | [Conformance 확인하기](/ko/develop/conformance)에 설명한 대로 서버를 검사합니다. 검사 항목이 계속 늘어나므로, 오늘 통과한 서버가 새 검사에는 실패할 수 있습니다. |
 | 참조 서버 | **예시** | 읽고 비교하기 위해 만든 서버입니다. 실제 운영에 맞게 조정되어 있지 않습니다. |
 | Registry | **미리 보기** | 공개 미리보기를 [registry.preview.optimizationcontextprotocol.io](https://registry.preview.optimizationcontextprotocol.io)에서 제공합니다. 데이터와 API가 바뀔 수 있고, 내용이 초기화될 수 있습니다. |
@@ -24,7 +24,8 @@ description: "OCP에서 확정된 부분, 바뀔 수 있는 부분, 아직 되�
 | 구성 요소 | 사용할 버전 |
 | --- | --- |
 | 프로토콜 | `2026-12-31` |
-| Python SDK와 conformance runner | 각각 0.1.0 |
+| Python SDK | 0.1.1. 0.1.0과 메시지가 같으며, 동시에 들어온 HTTP 요청을 처리하지 못하던 문제를 고쳤습니다 |
+| Conformance runner | 0.1.0 |
 | Problem Definition | 새로 만든다면 0.3.0. 서버는 0.2.0을 함께 제공할 수 있습니다. |
 | Python | 3.12 이상 |
 
@@ -43,7 +44,7 @@ Problem Definition 0.1.0, 0.1.1, 0.2.0은 definition을 part로 조립하기 전
 | Registry에 공개하는 데 쓰는 도구가 아직 공개되지 않았습니다 | 패키지를 자신의 git 저장소에서 공유합니다. 다른 사람은 `ocp-definition sync`로 복사합니다 |
 | MCP를 URL로 제공하는 서버를 Registry에 적는 형식이 없습니다 | HTTP 주소나 패키지를 등록합니다 |
 | 독립된 프로그램으로 실행하는 Evaluator만 지원하며, 공개된 Evaluator에는 `PATH`에 있는 Python이 필요합니다 | 다른 언어로 만든 서버나 클라이언트를 쓰는 환경에도 Python 3을 설치합니다 |
-| 이번 릴리스의 소프트웨어는 Linux와 macOS에서 테스트했고, Windows에서는 테스트하지 않았습니다 | Windows에서 중요한 작업을 할 때는 Linux 컨테이너를 사용하고, 다른 환경에서 문제를 발견하면 알려 주십시오 |
+| Conformance runner와 참조 서버는 Linux와 macOS에서 테스트했고, Windows에서는 테스트하지 않았습니다. Python SDK는 세 환경에서 모두 테스트했습니다 | Windows에서 중요한 작업을 할 때는 Linux 컨테이너를 사용하고, 다른 환경에서 문제를 발견하면 알려 주십시오 |
 
 ## 검사가 증명하지 않는 것
 
