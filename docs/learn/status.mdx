@@ -11,7 +11,7 @@ This page describes the release of `2026-12-31`, the first. It says what you can
 | --- | --- | --- |
 | Protocol `2026-12-31` | **Released** | Its messages do not change. A later change that breaks one gets a new date, and a server can support both. |
 | `routing.vehicles`, `scheduling.shifts`, `inventory.replenishment` 0.3.0 | **Released** | These versions never change. A later version may be shaped differently, since they are below 1.0. |
-| Python SDK 0.1.0 | **Usable, may change** | It follows the protocol. The names of its functions and options can change in 0.2. |
+| Python SDK 0.1.1 | **Usable, may change** | It follows the protocol. The names of its functions and options can change in 0.2. |
 | Conformance runner 0.1.0 | **Usable, may change** | It checks a server as described in [Check conformance](/develop/conformance). It gains checks over time, so a server that passes today can fail a new one. |
 | Reference servers | **Examples** | They are written to be read and to compare with. They are not tuned for production. |
 | Registry | **Preview** | A public preview runs at [registry.preview.optimizationcontextprotocol.io](https://registry.preview.optimizationcontextprotocol.io). Its data and API may change, and it may be reset. |
@@ -24,7 +24,8 @@ What each version number promises is on [Versioning and compatibility](/specific
 | Piece | Use |
 | --- | --- |
 | Protocol | `2026-12-31` |
-| Python SDK and conformance runner | 0.1.0 of each |
+| Python SDK | 0.1.1. Versions 0.1.0 and 0.1.1 send the same messages; 0.1.1 fixes HTTP requests that arrive at the same moment |
+| Conformance runner | 0.1.0 |
 | Problem Definitions | 0.3.0 for anything new; servers may also serve 0.2.0 |
 | Python | 3.12 or later |
 
@@ -43,7 +44,7 @@ Definition versions 0.1.0, 0.1.1 and 0.2.0 were published before definitions wer
 | The tool for publishing to the registry is not public yet | Share the package from your own git repository; others copy it with `ocp-definition sync` |
 | The registry has no form for a server reached over MCP by URL | List its HTTP address, or its package |
 | Only an Evaluator run as a program of its own is supported, and the published ones need Python on the `PATH` | Install Python 3 beside a server or client written in another language |
-| The software of this release was tested on Linux and macOS, not on Windows | On Windows, use a Linux container where it matters; report what fails elsewhere |
+| The conformance runner and the reference servers were tested on Linux and macOS, not on Windows. The Python SDK was tested on all three | On Windows, use a Linux container where it matters; report what fails elsewhere |
 
 ## What a check does not prove
 
